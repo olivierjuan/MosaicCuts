@@ -1,6 +1,6 @@
-# MosaicCut
+# MosaicCuts
 
-MosaicCut est un projet de réimplémentation en Python de la méthode de génération de mosaïques classiques décrite dans **“Generating Classic Mosaics with Graph Cuts”**.
+MosaicCuts est un projet de réimplémentation en Python de la méthode de génération de mosaïques classiques décrite dans **“Generating Classic Mosaics with Graph Cuts”**.
 
 Le projet vise à produire une mosaïque à partir d'une image tout en conservant les propriétés suivantes :
 
@@ -11,7 +11,12 @@ Le projet vise à produire une mosaïque à partir d'une image tout en conservan
 - absence totale de recouvrement entre tuiles ;
 - fonctionnement entièrement automatique, sans saisie utilisateur.
 
-Les opérations coûteuses seront réalisées en C/C++ : géométrie des tuiles, calcul des coûts, génération des couches et optimisations graph cut. Python servira d'interface publique, de couche d'image et d'outil de configuration.
+Python gère intégralement les images, les tableaux NumPy, les gradients, la géométrie des tuiles, les coûts, les couches candidates et le rendu. C/C++ est limité aux bibliothèques officielles de graph cuts :
+
+- **GCoptimization** pour l'alpha-expansion ;
+- **BK MaxFlow** pour les coupures binaires.
+
+Python construit les matrices de coûts puis transmet à C++ uniquement les données numériques nécessaires au solveur. C++ ne lit aucune image, ne dépend pas d'OpenCV et ne contient aucune logique de rendu.
 
 ## Papiers de référence
 
@@ -71,28 +76,30 @@ Le moteur doit utiliser les implémentations suivantes :
 
 - **GCoptimization** pour les problèmes multi-label ;
 - **BK MaxFlow** pour les graphes binaires ;
-- **pybind11** pour la liaison Python/C++ ;
-- **OpenCV** pour l'entrée, les gradients et le rendu ;
-- **NumPy** pour les tableaux échangés avec Python.
+- **nanobind** pour les bindings d'appel depuis Python ;
+- **NumPy** pour les tableaux échangés avec C++ ;
+- **Pillow/OpenCV** ou une autre bibliothèque Python pour charger les images ;
+- **SciPy/NumPy** pour les tables intégrales, Sobel, le calcul des régions et le rendu.
 
-L'implémentation ne doit pas reposer sur une réimplémentation Python des boucles de graph cut.
+La bibliothèque Python ne doit pas réimplémenter les algorithmes alpha-expansion ou max-flow.
 
 ## Architecture prévue
 
 ```text
-MosaicCut/
-├── src/
-│   ├── image.hpp/cpp
-│   ├── tile.hpp/cpp
-│   ├── orientation_field.hpp/cpp
-│   ├── mosaic_layers.hpp/cpp
-│   ├── stitching.hpp/cpp
-│   ├── graph_cuts.hpp/cpp
-│   └── bindings.cpp
-├── mosaiccut/
+MosaicCuts/
+├── mosaiccuts/
 │   ├── __init__.py
 │   ├── cli.py
-│   └── pipeline.py
+│   ├── image.py
+│   ├── tiles.py
+│   ├── orientation.py
+│   ├── layers.py
+│   └── stitching.py
+├── native/
+│   ├── CMakeLists.txt
+│   ├── alpha_expansion.cpp
+│   ├── maxflow.cpp
+│   └── bindings.cpp
 ├── tests/
 │   ├── cpp/
 │   └── python/
@@ -102,9 +109,9 @@ MosaicCut/
 ## API Python envisagée
 
 ```python
-from mosaiccut import MosaicCut
+from mosaiccuts import MosaicCuts
 
-result = MosaicCut(
+result = MosaicCuts(
     tile_size=30,
     orientations=32,
     alignment_weight=-50,
@@ -119,7 +126,7 @@ result.save("mosaic.png")
 Interface en ligne de commande envisagée :
 
 ```bash
-python -m mosaiccut \
+python -m mosaiccuts \
   --input image.jpg \
   --output mosaic.png \
   --tile-size 30 \
@@ -132,10 +139,10 @@ python -m mosaiccut \
 
 - CMake ;
 - compilateur C++17 ;
-- Eigen ;
-- OpenCV ;
-- pybind11 ;
+- nanobind ;
 - NumPy ;
+- Pillow ou OpenCV ;
+- SciPy ;
 - GCO-v3 ;
 - BK MaxFlow.
 

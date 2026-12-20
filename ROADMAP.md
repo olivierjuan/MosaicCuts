@@ -2,9 +2,32 @@
 
 ## Objectif
 
-Réimplémenter en Python l'algorithme décrit dans *Generating Classic Mosaics with Graph Cuts* (Computer Graphics Forum, 2010). Le moteur géométrique et les optimisations graph cut doivent être implémentés en C/C++ et exposés à Python.
+Réimplémenter en Python l'algorithme décrit dans *Generating Classic Mosaics with Graph Cuts* (Computer Graphics Forum, 2010). Python gère intégralement les images, les gradients, la géométrie, les coûts, les couches et le rendu. C/C++ est uniquement utilisé pour les bibliothèques officielles d'alpha-expansion et de coupe maximale, exposées à Python par nanobind.
 
 Le papier précédent *Simulating Classic Mosaics with Graph Cuts* servira de référence pour la génération des couches candidates et leur assemblage.
+
+## Décisions de conception retenues
+
+- **Périmètre initial** : reproduction fidèle du papier de 2010, pas une redéfinition artistique de l'algorithme.
+- **Énergie** : formulation directe du papier principal. La génération de couches du papier précédent sera uniquement conservée comme éventuelle variante ultérieure.
+- **Précision numérique** : privilégier des doubles lorsque GCO et BK le permettent. Si une bibliothèque impose des entiers, utiliser une mise à l'échelle entière commune documentée dans les paramètres.
+- **Partage des responsabilités** : Python possède toutes les données de l'algorithme, calcule l'énergie et réalise le rendu. C++ ne reçoit que des graphes, des coûts et les données nécessaires à chaque coupe.
+- **Livrable initial** : bibliothèque Python locale installable en développement + CLI, sans priorité sur la publication d'une wheel dans un premier temps.
+- **Plateformes initiales** : macOS Apple Silicon et Linux.
+- **Licences** : vérifier les licences GCO/BK avant toute intégration distribuable. Les dépendances ne seront pas regroupées dans le dépôt tant que leur statut n'est pas confirmé.
+- **Déterminisme** : toutes les étapes aléatoires prennent une graine explicite ; l'ordre des itérations et des nœuds doit être stable.
+
+## Choix ouverts restant à trancher pendant l'implémentation
+
+Les décisions suivantes pourront être testées avec des images synthétiques sans modifier l'architecture :
+
+- convention exacte pour les pixels situés sur une frontière de tuile ;
+- centres à coordonnées entières ou centres pouvant être sous-pixel ;
+- nombre et ordre des étapes d'optimisation des orientations et de la visibilité ;
+- degré de voisinage pour les coûts pairwise ;
+- stratégie finale pour un très grand nombre de variables ;
+- normalisation exacte des coûts doubles vers les entiers si nécessaire ;
+- traitement des tuiles dont le centre ou une partie dépasse de l'image.
 
 ## Bibliothèque de graph cuts
 
@@ -13,11 +36,11 @@ Utiliser les bibliothèques officielles suivantes :
 - **GCO / GCoptimization** pour l'optimisation multi-label par alpha-expansion ;
 - **BK MaxFlow** pour les graphes binaires utilisés lors du stitching.
 
-Le cœur C++ devra compiler séparément les trois composants du pipeline :
+Le cœur C++ ne contient aucune logique de mosaïque ni aucune opération sur les images. Il fournit uniquement :
 
-1. champ d'orientation ;
-2. génération des couches ;
-3. assemblage des couches.
+1. une fonction d'alpha-expansion multi-label ;
+2. une fonction de coupe minimale binaire ;
+3. les bindings nanobind correspondants.
 
 Architecture prévue :
 
@@ -28,35 +51,35 @@ Python
   ├── visualisation
   └── métriques
 
-pybind11
+nanobind
   │
 C++ MosaicCore
-  ├── tables intégrales
-  ├── géométrie des tuiles
   ├── GCoptimization
-  └── BK MaxFlow
+  ├── BK MaxFlow
+  └── bindings nanobind
 ```
 
 ## Structure du dépôt
 
 ```text
-MosaicCut/
+MosaicCuts/
 ├── CMakeLists.txt
 ├── pyproject.toml
 ├── README.md
 ├── ROADMAP.md
-├── src/
-│   ├── image.hpp/cpp
-│   ├── tile.hpp/cpp
-│   ├── orientation_field.hpp/cpp
-│   ├── mosaic_layers.hpp/cpp
-│   ├── stitching.hpp/cpp
-│   ├── graph_cuts.hpp/cpp
+├── native/
+│   ├── CMakeLists.txt
+│   ├── alpha_expansion.cpp
+│   ├── maxflow.cpp
 │   └── bindings.cpp
-├── mosaiccut/
+├── mosaiccuts/
 │   ├── __init__.py
 │   ├── cli.py
-│   └── pipeline.py
+│   ├── image.py
+│   ├── tiles.py
+│   ├── orientation.py
+│   ├── layers.py
+│   └── stitching.py
 ├── tests/
 │   ├── cpp/
 │   └── python/
@@ -67,33 +90,45 @@ Dépendances prévues :
 
 - C++17 ;
 - CMake ;
-- Eigen ;
-- OpenCV ;
-- pybind11 ;
-- NumPy ;
-- GCO-v3 ;
-- BK MaxFlow.
+- nanobind ;
+- NumPy pour les tableaux échangés ;
+- Pillow pour le chargement des fichiers ;
+- SciPy pour Sobel et les opérations spatiales ;
+- GCO-v3 pour l'alpha-expansion ;
+- BK MaxFlow pour les sous-graphes binaires ;
+- scikit-build-core pour la construction locale de l'extension.
 
-## Phase 1 : fondations C++
+Versions et licences des bibliothèques natives seront épinglées avant l'ajout des sources dans l'arborescence.
+
+## Phase 1 : fondations Python
 
 ### Structures principales
 
-Créer une structure `Tile` contenant au minimum :
+Définir en Python les structures de données suivantes :
 
 ```cpp
-struct Tile {
-    int center_x;
-    int center_y;
-    int orientation;
-    double average_colour[3];
-};
+@dataclass(frozen=True)
+class Tile:
+    center_x: int
+    center_y: int
+    orientation: int
+    average_colour: tuple[float, float, float]
 ```
 
-Créer une structure `OrientationField` contenant la largeur, la hauteur et un label d'orientation par pixel.
+Définir une grille NumPy `orientation_field` pour conserver les labels d'orientation.
 
 ### Géométrie des tuiles
 
 Toutes les tuiles seront carrées et auront initialement la même taille.
+
+Convention à déterminer puis figer par des tests :
+
+- les coordonnées des centres sont des coordonnées entières de pixels ;
+- les tuiles sont rasterisées dans les pixels dont le centre tombe à l'intérieur du carré tourné ;
+- les pixels de l'image sont inclus sans débordement ;
+- la taille impaire utilisera le centre exact du pixel ;
+- la taille paire utilisera une demi-pixellisation explicite ;
+- les bords partagés entre deux tuiles devront suivre la même règle dans tous les coûts.
 
 Précalculer :
 
@@ -173,14 +208,37 @@ Ce traitement reflète la symétrie de la tuile carrée.
 
 ### Optimisation
 
-Construire un graphe GCoptimization avec :
+Python construit les tableaux numériques suivants :
 
-- un nœud par pixel ;
-- 32 labels ;
-- les coûts unaires `D_align + D_avoid` ;
-- les coûts pairwise modulaires.
+- matrice unaire `unary[pixel, label]` ;
+- matrice des labels voisins ;
+- fonction ou matrice pairwise décrivant la distance modulaire ;
+- masque des couples de pixels faisant partie du voisinage.
 
-L'optimisation initiale utilisera alpha-expansion.
+GCoptimization est appelé via nanobind avec ces données. C++ ne reçoit ni l'image, ni les tuiles, ni les régions de couleur.
+
+L'interface Python/C++ minimale sera :
+
+```python
+labels = native.alpha_expansion(
+    unary=unary,
+    pairwise=pairwise,
+    neighborhood=neighbors,
+)
+```
+
+L'optimisation initiale utilisera alpha-expansion sur le champ d'orientation.
+
+Pour la formulation directe du papier principal, ajouter aux itérations les variables binaires de visibilité et les variables d'orientation, ou optimiser ces ensembles de variables séparément si l'expérience confirme que c'est nécessaire. Les termes développés en Python seront :
+
+```text
+E(v, φ) =
+    sum((1 - vp) pour chaque pixel) +
+    sum(vp * Dp(φp)) +
+    sum(Vpq(vp, vq, φp, φq))
+```
+
+Le premier terme minimise les trous, le second représente alignement et évitement, et le troisième impose la régularité des orientations et interdit les chevauchements.
 
 Paramètres initiaux issus du papier :
 
@@ -194,7 +252,9 @@ ws             = 20
 
 Ces valeurs devront être configurables et vérifiées sur plusieurs images.
 
-## Phase 4 : couches candidates
+## Phase 4 : couches candidates - variante optionnelle
+
+Cette phase n'est pas requise par la formulation directe du papier principal. Elle reste une piste issue du papier précédent, à réviser uniquement après l'obtention d'un premier pipeline fidèle.
 
 Générer plusieurs couches au lieu de résoudre directement le problème global de packing.
 
@@ -215,20 +275,30 @@ Les couches doivent satisfaire :
 
 Le nombre initial de couches sera configurable. La génération devra supporter des graines aléatoires pour reproduire les résultats.
 
-## Phase 5 : stitching des couches
+## Phase 5 : stitching des couches - variante optionnelle
+
+Cette phase utilise l'approche du papier précédent et n'est pas obligatoire pour le premier jalon. Elle pourra être ajoutée après validation de la formulation directe.
 
 Commencer avec une couche aléatoire comme solution courante `M_current`.
 
 Pour chaque itération :
 
 1. Choisir une autre couche aléatoirement.
-2. Construire le sous-ensemble des tuiles qui se chevauchent avec la solution courante.
-3. Ajouter un nœud par tuile concernée.
-4. Affecter le label `0` ou `1` selon la couche d'origine.
-5. Construire le graphe binaire avec BK MaxFlow.
-6. Ajouter les coûts unaires et pairwise.
-7. Calculer la coupe minimale.
-8. Conserver la nouvelle solution uniquement si elle améliore l'énergie globale.
+2. Python construit le sous-ensemble des tuiles qui se chevauchent avec la solution courante.
+3. Python prépare les coûts binaires unaires et pairwise.
+4. BK MaxFlow est appelé via nanobind pour couper le graphe.
+5. Python convertit la coupe en masque de visibilité.
+6. Conserver la nouvelle solution uniquement si elle améliore l'énergie globale calculée en Python.
+
+Interface Python/C++ minimale :
+
+```python
+labels = native.binary_stitch(
+    unary_source=source_cost,
+    unary_sink=sink_cost,
+    pairwise=pairwise,
+)
+```
 
 Le label doit avoir une signification inversée selon la couche d'origine :
 
@@ -284,9 +354,9 @@ Ne pas ajouter de contours sombres par défaut : ils appartiennent au rendu futu
 Créer une interface Python semblable à :
 
 ```python
-from mosaiccut import MosaicCut
+from mosaiccuts import MosaicCuts
 
-result = MosaicCut(
+result = MosaicCuts(
     tile_size=30,
     orientations=32,
     alignment_weight=-50,
@@ -311,7 +381,7 @@ Le module devra accepter :
 CLI cible :
 
 ```bash
-python -m mosaiccut \
+python -m mosaiccuts \
   --input image.jpg \
   --output mosaic.png \
   --tile-size 30 \
@@ -322,13 +392,11 @@ python -m mosaiccut \
 
 ## Phase 8 : liaison Python/C++
 
-Utiliser pybind11 pour exposer :
+Utiliser nanobind pour exposer :
 
-- `compute_orientation_field(...)` ;
-- `generate_mosaic_layers(...)` ;
-- `stitch_mosaic_layers(...)` ;
-- `render_mosaic(...)` ;
-- `validate_mosaic(...)`.
+- `alpha_expansion(unary, pairwise, neighborhood)` ;
+- `binary_stitch(unary_source, unary_sink, pairwise)` ;
+- éventuellement `maxflow(...)` pour les variantes binaires.
 
 Les types de retour principaux devront être des tableaux NumPy :
 
@@ -339,6 +407,8 @@ Les types de retour principaux devront être des tableaux NumPy :
 - image finale.
 
 Les objets NumPy devront utiliser une convention de mémoire continue ou être convertis explicitement à la frontière.
+
+La construction locale devra exposer une extension importable sous `mosaiccuts._native`. Le module Python et la CLI devront rester utilisables sans importer directement les types C++.
 
 ## Phase 9 : métriques et validation
 
@@ -367,12 +437,13 @@ Ajouter une validation finale qui vérifie :
 ### Tests C++
 
 - graphique GCO sur une grille connue ;
-- mise à jour correcte du champ d'orientation ;
-- coût pairwise infini en cas de recouvrement ;
-- coupe minimale sur un cas à deux couches ;
-- résultat sans recouvrement ;
-- invariant des couches disjointes ;
-- précision des tables intégrales.
+- alpha-expansion sur trois labels ;
+- coût pairwise avec symétrie d'angle ;
+- coupe minimale sur une forêt connue ;
+- conservation des capacités binaires ;
+- transmission correcte des tableaux NumPy contigus ;
+- absence de copie inutile dans les petits graphes ;
+- comportement reproductible entre deux appels.
 
 ### Tests Python
 
@@ -432,18 +503,20 @@ Comparer les sorties avec :
 
 ## Ordre d'exécution recommandé
 
-1. Implémenter les tests de géométrie.
+1. Définir les structures Python `Tile` et `OrientationField`.
 2. Implémenter les tables intégrales.
-3. Implémenter les coûts d'orientation.
-4. Implémenter l'intégration GCO.
-5. Vérifier visuellement le champ d'orientation.
-6. Implémenter les couches candidates.
-7. Implémenter les graphes BK.
-8. Implémenter la première version du stitching.
-9. Ajouter la liaison pybind11.
+3. Implémenter la rasterisation des tuiles et les tests de géométrie.
+4. Implémenter les coûts d'orientation.
+5. Construire l'extension native minimale avec nanobind.
+6. Ajouter l'intégration GCO avec alpha-expansion.
+7. Vérifier visuellement le champ d'orientation.
+8. Implémenter les variables de visibilité et la validation sans chevauchement.
+9. Ajouter l'optimisation finale fidèle à l'énergie du papier.
 10. Ajouter l'API Python et la CLI.
-11. Exécuter les benchmarks.
-12. Ajuster les paramètres et documenter les limites.
+11. Comparer les sorties avant et après chaque optimisation.
+12. Exécuter les benchmarks sur macOS Apple Silicon et Linux.
+13. Ajuster les paramètres et documenter les limites.
+14. N'aborder les couches candidates et le stitching que comme une variante après le jalon fidèle.
 
 ## Résultat livrable attendu
 
