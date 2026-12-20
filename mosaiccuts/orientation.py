@@ -195,6 +195,37 @@ def build_pairwise_costs(
     return pairwise
 
 
+def build_orientation_neighbors(
+    height: int,
+    width: int,
+    tile_size: int,
+) -> np.ndarray:
+    threshold = np.sqrt(2.0) * tile_size
+    radius = int(np.ceil(threshold))
+    neighbors: list[tuple[int, int]] = []
+    for y in range(height):
+        for x in range(width):
+            site = y * width + x
+            y0 = max(0, y - radius)
+            y1 = min(height, y + radius + 1)
+            x0 = max(0, x - radius)
+            x1 = min(width, x + radius + 1)
+            for other_y in range(y0, y1):
+                for other_x in range(x0, x1):
+                    if other_y == y and other_x == x:
+                        continue
+                    dy = other_y - y
+                    dx = other_x - x
+                    if dx * dx + dy * dy > threshold * threshold:
+                        continue
+                    other_site = other_y * width + other_x
+                    if site < other_site:
+                        neighbors.append((site, other_site))
+    if not neighbors:
+        return np.empty((0, 2), dtype=np.int32)
+    return np.asarray(neighbors, dtype=np.int32)
+
+
 def compute_data_costs(
     image: np.ndarray,
     gradient: np.ndarray,
@@ -284,15 +315,11 @@ def build_orientation_field(
         smoothness_weight,
     )
 
-    neighbors = []
-    for y in range(height):
-        for x in range(width):
-            site = y * width + x
-            if x + 1 < width:
-                neighbors.append((site, site + 1))
-            if y + 1 < height:
-                neighbors.append((site, site + width))
-    neighbor_array = np.asarray(neighbors, dtype=np.int32)
+    neighbor_array = build_orientation_neighbors(
+        height,
+        width,
+        tile_size,
+    )
 
     flat_unary = unary.reshape(height * width, orientations)
     if callback is None:

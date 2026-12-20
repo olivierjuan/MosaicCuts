@@ -5,6 +5,7 @@ from mosaiccuts.orientation import (
     edge_alignment_score,
     _oriented_region_mean,
     build_pairwise_costs,
+    build_orientation_neighbors,
 )
 
 
@@ -177,6 +178,26 @@ def test_pairwise_cost_is_circular_for_angle_symmetry():
             angular = delta * np.pi / 32.0
             circular = min(angular, np.pi / 2.0 - angular)
             assert np.isclose(pairwise[i, j], 20.0 * circular)
+
+
+def test_orientation_neighbors_follow_paper_distance():
+    neighbors = build_orientation_neighbors(
+        height=40,
+        width=40,
+        tile_size=10,
+    )
+    threshold = np.sqrt(2.0) * 10.0
+    edges = set(map(tuple, neighbors.tolist()))
+    center = 20 * 40 + 20
+
+    assert (20 * 40 + 20, 20 * 40 + 21) in edges
+    assert (20 * 40 + 20, 21 * 40 + 21) in edges
+
+    for site0, site1 in edges:
+        y0, x0 = divmod(site0, 40)
+        y1, x1 = divmod(site1, 40)
+        distance = np.hypot(y1 - y0, x1 - x0)
+        assert distance <= threshold
 
 
 def test_d_gradient_is_raw_gradient_sum_not_normalized():
