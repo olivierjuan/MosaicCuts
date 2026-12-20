@@ -80,6 +80,8 @@ Le moteur doit utiliser les implémentations suivantes :
 - **NumPy** pour les tableaux échangés avec C++ ;
 - **Pillow/OpenCV** ou une autre bibliothèque Python pour charger les images ;
 - **SciPy/NumPy** pour les tables intégrales, Sobel, le calcul des régions et le rendu.
+- **Tyro** pour l'interface en ligne de commande typée ;
+- **Rich** pour les progressions, tableaux et messages de la CLI.
 
 La bibliothèque Python ne doit pas réimplémenter les algorithmes alpha-expansion ou max-flow.
 
@@ -126,14 +128,10 @@ result.save("mosaic.png")
 Interface en ligne de commande envisagée :
 
 ```bash
-python -m mosaiccuts \
-  --input image.jpg \
-  --output mosaic.png \
-  --tile-size 30 \
-  --orientations 32 \
-  --layers 100 \
-  --iterations 200
+python -m mosaiccuts --input image.jpg --output mosaic.png
 ```
+
+La CLI sera construite avec **Tyro** à partir de configurations Python typées. Les progressions, tableaux de métriques et erreurs seront rendus avec **Rich**.
 
 ## Dépendances prévues
 
@@ -143,6 +141,8 @@ python -m mosaiccuts \
 - NumPy ;
 - Pillow ou OpenCV ;
 - SciPy ;
+- Tyro ;
+- Rich ;
 - GCO-v3 ;
 - BK MaxFlow.
 

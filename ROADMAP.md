@@ -96,7 +96,9 @@ Dépendances prévues :
 - SciPy pour Sobel et les opérations spatiales ;
 - GCO-v3 pour l'alpha-expansion ;
 - BK MaxFlow pour les sous-graphes binaires ;
-- scikit-build-core pour la construction locale de l'extension.
+- scikit-build-core pour la construction locale de l'extension ;
+- Tyro pour la configuration CLI typée ;
+- Rich pour les barres de progression, tableaux et diagnostics.
 
 Versions et licences des bibliothèques natives seront épinglées avant l'ajout des sources dans l'arborescence.
 
@@ -378,16 +380,55 @@ Le module devra accepter :
 - nombre d'itérations ;
 - taille de tuile.
 
+### Interface Tyro
+
+La CLI sera construite avec Tyro à partir d'une dataclass ou d'une structure Pydantic. Les annotations Python fourniront les types, les valeurs par défaut, les aides et les conversions.
+
+Structure de configuration envisagée :
+
+```python
+from dataclasses import dataclass
+from pathlib import Path
+
+import tyro
+
+
+@dataclass
+class MosaicCutsConfig:
+    input: Path
+    output: Path = Path("mosaic.png")
+    tile_size: int = 30
+    orientations: int = 32
+    alignment_weight: float = -50.0
+    avoidance_weight: float = 20.0
+    smoothness_weight: float = 20.0
+    seed: int | None = None
+
+
+def main() -> None:
+    config = tyro.cli(MosaicCutsConfig)
+    run(config)
+```
+
+Tyro sera utilisé comme seul générateur d'arguments. Les options de couches et d'itérations seront ajoutées pour les variantes ultérieures.
+
+### Interface Rich
+
+Rich affichera :
+
+- une barre de progression par étape ;
+- le temps écoulé ;
+- les paramètres retenus ;
+- les métriques finales ;
+- les erreurs et chemins de sortie ;
+- un tableau récapitulatif des dimensions, tuiles et couverture.
+
+Rich restera optionnel pour les usages scriptés. En mode JSON ou CI, les sorties structurées seront privilégiées et les styles Rich désactivés.
+
 CLI cible :
 
 ```bash
-python -m mosaiccuts \
-  --input image.jpg \
-  --output mosaic.png \
-  --tile-size 30 \
-  --orientations 32 \
-  --layers 100 \
-  --iterations 200
+python -m mosaiccuts --input image.jpg --output mosaic.png
 ```
 
 ## Phase 8 : liaison Python/C++
