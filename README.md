@@ -224,5 +224,5 @@ python -m mosaiccuts \
 Benchmark reproductible :
 
 ```bash
-python benchmarks/benchmark.py --size 128 --tile-size 8 --orientations 16
+python benchmarks/benchmark.py --sizes 64 128 256 --tile-size 8 --orientations 16
 ```

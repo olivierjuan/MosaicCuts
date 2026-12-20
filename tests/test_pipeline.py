@@ -50,3 +50,34 @@ def test_direct_visibility_mode_has_no_overlap():
         py, px = tile_pixels(32, 32, tile.center_x, tile.center_y, 6, angle)
         assert not np.any(occupied[py, px])
         occupied[py, px] = True
+
+
+def test_layers_and_direct_modes_have_valid_results():
+    image = np.full((32, 32, 3), 127, dtype=np.uint8)
+    image[:, 16:, :] = (127, 180, 220)
+
+    for method in ("layers", "direct"):
+        result = MosaicCuts(
+            tile_size=6,
+            orientations=8,
+            seed=11,
+            packing_method=method,
+        ).render(image)
+
+        assert result.image.shape == image.shape
+        assert result.orientation_field.shape == image.shape[:2]
+        assert result.tiles
+
+        occupied = np.zeros((32, 32), dtype=bool)
+        for tile in result.tiles:
+            angle = np.pi / 2.0 * tile.orientation / 8
+            py, px = tile_pixels(
+                32,
+                32,
+                tile.center_x,
+                tile.center_y,
+                6,
+                angle,
+            )
+            assert not np.any(occupied[py, px])
+            occupied[py, px] = True

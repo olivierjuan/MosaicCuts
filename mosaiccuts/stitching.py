@@ -65,15 +65,31 @@ def stitch_mosaic_layers(
 
     edges: list[tuple[int, int]] = []
     weights: list[float] = []
+    pixel_sets: list[set[int]] = []
+    bounds: list[tuple[int, int, int, int]] = []
+    for key in keys:
+        py, px = masks[key]
+        pixel_sets.append(set(
+            (int(y) * width + int(x))
+            for y, x in zip(py, px)
+        ))
+        if py.size:
+            bounds.append((
+                int(py.min()),
+                int(py.max()),
+                int(px.min()),
+                int(px.max()),
+            ))
+        else:
+            bounds.append((0, -1, 0, -1))
+
     for i in range(len(keys)):
-        py_i, px_i = masks[keys[i]]
-        mask_i = np.zeros((height, width), dtype=bool)
-        mask_i[py_i, px_i] = True
         for j in range(i + 1, len(keys)):
-            py_j, px_j = masks[keys[j]]
-            mask_j = np.zeros((height, width), dtype=bool)
-            mask_j[py_j, px_j] = True
-            overlap = int(np.count_nonzero(mask_i & mask_j))
+            y0_i, y1_i, x0_i, x1_i = bounds[i]
+            y0_j, y1_j, x0_j, x1_j = bounds[j]
+            if y1_i < y0_j or y1_j < y0_i or x1_i < x0_j or x1_j < x0_i:
+                continue
+            overlap = len(pixel_sets[i].intersection(pixel_sets[j]))
             if overlap:
                 edges.append((i, j))
                 weights.append(float(overlap))

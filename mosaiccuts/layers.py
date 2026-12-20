@@ -23,10 +23,11 @@ def generate_mosaic_layers(
     max_layers: int = 100,
 ) -> list[MosaicLayer]:
     rng = np.random.default_rng(seed)
+    center_step = max(1, tile_size)
     centers = [
         (y, x)
-        for y in range(tile_size // 2, height, max(1, tile_size // 2))
-        for x in range(tile_size // 2, width, max(1, tile_size // 2))
+        for y in range(center_step // 2, height, center_step)
+        for x in range(center_step // 2, width, center_step)
     ]
     rng.shuffle(centers)
 

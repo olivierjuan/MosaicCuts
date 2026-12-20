@@ -6,6 +6,8 @@ build-backend = "scikit_build_core.build"
 name = "mosaiccuts"
 version = "0.1.0"
 description = "Classic mosaic generation with native graph-cut solvers"
+readme = "README.md"
+license = "LicenseRef-Research-Only"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=2",
@@ -22,6 +24,14 @@ mosaiccuts = "mosaiccuts.cli:main"
 [tool.scikit-build]
 wheel.packages = ["mosaiccuts"]
 cmake.build-type = "Release"
+sdist.include = [
+    "CMakeLists.txt",
+    "native/**",
+    "mosaiccuts/**",
+    "README.md",
+    "ROADMAP.md",
+    "THIRD_PARTY_NOTICES.md",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

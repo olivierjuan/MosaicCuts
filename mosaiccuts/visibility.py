@@ -16,7 +16,7 @@ def optimize_visibility(
 ) -> tuple[Tile, ...]:
     del seed
     height, width = image.shape[:2]
-    step = max(1, tile_size // 2)
+    step = max(1, tile_size * 2)
     candidates: list[Tile] = []
     masks: list[tuple[np.ndarray, np.ndarray]] = []
 
@@ -52,20 +52,34 @@ def optimize_visibility(
         gradient_sum = float(gradient[py, px].sum())
         cost_keep[i] = 0.02 * gradient_sum / gradient_max
 
-    occupied_masks = [
-        np.zeros((height, width), dtype=bool)
-        for _ in candidates
+    pixel_sets = [
+        set(
+            int(y) * width + int(x)
+            for y, x in zip(py, px)
+        )
+        for py, px in masks
     ]
-    for i, (py, px) in enumerate(masks):
-        occupied_masks[i][py, px] = True
+    bounds = []
+    for py, px in masks:
+        if py.size:
+            bounds.append((
+                int(py.min()),
+                int(py.max()),
+                int(px.min()),
+                int(px.max()),
+            ))
+        else:
+            bounds.append((0, -1, 0, -1))
 
     edges: list[tuple[int, int]] = []
     weights: list[float] = []
     for i in range(len(candidates)):
         for j in range(i + 1, len(candidates)):
-            overlap = int(np.count_nonzero(
-                occupied_masks[i] & occupied_masks[j]
-            ))
+            y0_i, y1_i, x0_i, x1_i = bounds[i]
+            y0_j, y1_j, x0_j, x1_j = bounds[j]
+            if y1_i < y0_j or y1_j < y0_i or x1_i < x0_j or x1_j < x0_i:
+                continue
+            overlap = len(pixel_sets[i].intersection(pixel_sets[j]))
             if overlap:
                 edges.append((i, j))
                 weights.append(float(overlap))
