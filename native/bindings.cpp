@@ -46,10 +46,7 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
         throw nb::value_error("neighbors must have shape (edge_count, 2)");
     }
 
-    const double scale = scale_for_gco(
-        unary.data(), unary.size(),
-        reinterpret_cast<const float*>(neighbors.data()), neighbors.shape(0),
-        pairwise.data(), pairwise.size());
+    constexpr double cost_scale = 1.0;
 
     try {
         GCoptimizationGeneralGraph gc(
@@ -58,8 +55,8 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
 
         std::vector<std::int32_t> data(unary.size());
         for (std::size_t i = 0; i < unary.size(); ++i) {
-            const double value = unary.data()[i] * scale;
-            data[i] = static_cast<std::int32_t>(std::llround(value));
+            data[i] = static_cast<std::int32_t>(
+                std::llround(unary.data()[i] * cost_scale));
         }
         gc.setDataCost(reinterpret_cast<int*>(data.data()));
 
@@ -69,7 +66,7 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
                     static_cast<int>(l1),
                     static_cast<int>(l2),
                     static_cast<int>(std::llround(
-                        pairwise.data()[l1 * num_labels + l2])));
+                        pairwise.data()[l1 * num_labels + l2] * cost_scale)));
             }
         }
 
@@ -121,10 +118,7 @@ alpha_expansion_callback(
         throw nb::value_error("neighbors must have shape (edge_count, 2)");
     }
 
-    const double scale = scale_for_gco(
-        unary.data(), unary.size(),
-        reinterpret_cast<const float*>(neighbors.data()), neighbors.shape(0),
-        pairwise.data(), pairwise.size());
+    constexpr double cost_scale = 1.0;
 
     try {
         GCoptimizationGeneralGraph gc(
@@ -134,7 +128,7 @@ alpha_expansion_callback(
         std::vector<std::int32_t> data(unary.size());
         for (std::size_t i = 0; i < unary.size(); ++i) {
             data[i] = static_cast<std::int32_t>(
-                std::llround(unary.data()[i] * scale));
+                std::llround(unary.data()[i] * cost_scale));
         }
         gc.setDataCost(reinterpret_cast<int*>(data.data()));
 
@@ -144,7 +138,7 @@ alpha_expansion_callback(
                     static_cast<int>(l1),
                     static_cast<int>(l2),
                     static_cast<int>(std::llround(
-                        pairwise.data()[l1 * num_labels + l2])));
+                        pairwise.data()[l1 * num_labels + l2] * cost_scale)));
             }
         }
 

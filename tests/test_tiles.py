@@ -4,6 +4,7 @@ from mosaiccuts.tiles import tile_pixels
 from mosaiccuts.orientation import (
     edge_alignment_score,
     _oriented_region_mean,
+    build_pairwise_costs,
 )
 
 
@@ -147,6 +148,35 @@ def test_horizontal_boundary_alignment():
     )
 
     assert horizontal_score > 0.0
+
+
+def test_pairwise_cost_matches_modular_angle_formula():
+    orientations = 8
+    pairwise = build_pairwise_costs(
+        orientations,
+        smoothness_weight=20.0,
+    )
+
+    step = np.pi / (2.0 * orientations)
+    assert pairwise[0, 0] == 0.0
+    assert np.isclose(pairwise[0, 1], 20.0 * step)
+    assert np.isclose(pairwise[0, 4], 20.0 * (np.pi / 4.0))
+    assert np.isclose(pairwise[0, 7], 20.0 * step)
+    np.testing.assert_allclose(pairwise, pairwise.T)
+
+
+def test_pairwise_cost_is_circular_for_angle_symmetry():
+    pairwise = build_pairwise_costs(
+        orientations=16,
+        smoothness_weight=20.0,
+    )
+
+    for i in range(16):
+        for j in range(16):
+            delta = abs(i - j)
+            angular = delta * np.pi / 32.0
+            circular = min(angular, np.pi / 2.0 - angular)
+            assert np.isclose(pairwise[i, j], 20.0 * circular)
 
 
 def test_d_gradient_is_raw_gradient_sum_not_normalized():

@@ -179,6 +179,22 @@ def modular_angle_distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.minimum(delta, np.pi / 2.0 - delta)
 
 
+def build_pairwise_costs(
+    orientations: int,
+    smoothness_weight: float,
+) -> np.ndarray:
+    pairwise = np.zeros(
+        (orientations, orientations),
+        dtype=np.float32,
+    )
+    for i in range(orientations):
+        for j in range(orientations):
+            delta = abs(i - j) * np.pi / (2.0 * orientations)
+            circular = min(delta, np.pi / 2.0 - delta)
+            pairwise[i, j] = smoothness_weight * circular
+    return pairwise
+
+
 def compute_data_costs(
     image: np.ndarray,
     gradient: np.ndarray,
@@ -263,16 +279,10 @@ def build_orientation_field(
             avoidance_weight,
         )
 
-    pairwise = np.full(
-        (orientations, orientations),
-        0.0,
-        dtype=np.float32,
+    pairwise = build_pairwise_costs(
+        orientations,
+        smoothness_weight,
     )
-    for i in range(orientations):
-        for j in range(orientations):
-            delta = abs(i - j)
-            circular = min(delta, orientations - delta)
-            pairwise[i, j] = smoothness_weight * circular
 
     neighbors = []
     for y in range(height):
