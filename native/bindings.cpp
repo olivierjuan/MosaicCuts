@@ -65,11 +65,11 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
 
         for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
             for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
-                const double value = pairwise.data()[l1 * num_labels + l2] * scale;
                 gc.setSmoothCost(
                     static_cast<int>(l1),
                     static_cast<int>(l2),
-                    static_cast<int>(std::llround(value)));
+                    static_cast<int>(std::llround(
+                        pairwise.data()[l1 * num_labels + l2])));
             }
         }
 
@@ -144,7 +144,7 @@ alpha_expansion_callback(
                     static_cast<int>(l1),
                     static_cast<int>(l2),
                     static_cast<int>(std::llround(
-                        pairwise.data()[l1 * num_labels + l2] * scale)));
+                        pairwise.data()[l1 * num_labels + l2])));
             }
         }
 

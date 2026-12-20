@@ -147,3 +147,38 @@ def test_horizontal_boundary_alignment():
     )
 
     assert horizontal_score > 0.0
+
+
+def test_d_gradient_is_raw_gradient_sum_not_normalized():
+    import mosaiccuts.orientation as orientation
+
+    image = np.full((20, 20, 3), 127, dtype=np.uint8)
+    gradient = np.ones((20, 20), dtype=np.float32)
+    costs = orientation.compute_data_costs(
+        image,
+        gradient,
+        tile_size=8,
+        orientations=4,
+        alignment_weight=-50.0,
+        avoidance_weight=20.0,
+    )
+
+    # Uniform image gives zero alignment contrast. Every orientation should
+    # therefore be penalized only by the raw number of gradient pixels.
+    center_costs = costs[10, 10]
+    for label, cost in enumerate(center_costs):
+        angle = np.pi / 2.0 * label / 4
+        cos = float(np.cos(angle))
+        sin = float(np.sin(angle))
+        half = 4.0
+        count = 0
+        for y in range(20):
+            dy = y - 10
+            for x in range(20):
+                dx = x - 10
+                u = dx * cos + dy * sin
+                v = dy * cos - dx * sin
+                if abs(u) <= half and abs(v) <= half:
+                    count += 1
+        expected = 20.0 * count
+        assert cost == expected
