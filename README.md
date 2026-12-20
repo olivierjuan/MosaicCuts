@@ -220,3 +220,9 @@ python -m mosaiccuts \
   --orientations 16 \
   --packing-method direct
 ```
+
+Benchmark reproductible :
+
+```bash
+python benchmarks/benchmark.py --size 128 --tile-size 8 --orientations 16
+```

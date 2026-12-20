@@ -594,5 +594,6 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] tests natifs, géométriques, couches et stitching ;
 - [ ] tables intégrales rotatives pour les régions exactes R1-R4/B1-B4 ;
 - [ ] optimisation directe complète des variables de visibilité ;
-- [ ] benchmark multi-résolution ;
+- [x] benchmark reproductible mono-résolution ;
+- [ ] comparaison multi-résolution macOS/Linux ;
 - [ ] packaging distribuable et versionnage des wheels.
