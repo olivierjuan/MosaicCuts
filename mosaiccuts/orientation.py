@@ -1,4 +1,8 @@
 import numpy as np
+try:
+    from numba import njit
+except ImportError:
+    njit = None
 
 from . import _native
 
@@ -63,6 +67,118 @@ def edge_alignment_score(
     return max(contrasts) / (255.0 * np.sqrt(3.0))
 
 
+if njit is not None:
+    @njit(cache=True)
+    def _compute_exact_costs_numba(
+        image: np.ndarray,
+        gradient: np.ndarray,
+        labels: np.ndarray,
+        tile_size: int,
+        alignment_weight: float,
+        avoidance_weight: float,
+    ) -> np.ndarray:
+        height = image.shape[0]
+        width = image.shape[1]
+        num_labels = labels.shape[0]
+        unary = np.empty((height, width, num_labels), dtype=np.float32)
+        gradient_max = float(np.max(gradient))
+        if gradient_max <= 0.0:
+            gradient_max = 1.0
+        half = tile_size / 2.0
+        thickness = max(2.0, tile_size / 4.0)
+
+        for y in range(height):
+            for x in range(width):
+                for label_index in range(num_labels):
+                    angle = labels[label_index]
+                    cos = np.cos(angle)
+                    sin = np.sin(angle)
+                    maximum_contrast = 0.0
+
+                    u0_values = (0.0, -half, -half, -half)
+                    u1_values = (half, 0.0, half, half)
+                    v0_values = (-half, -half, 0.0, -half)
+                    v1_values = (half, half, half, 0.0)
+                    outer_u0 = (half, -half - thickness, -half, -half)
+                    outer_u1 = (half + thickness, -half, half, half)
+                    outer_v0 = (-half, -half, half, -half - thickness)
+                    outer_v1 = (half, half, half + thickness, -half)
+
+                    for side in range(4):
+                        inner_sum = np.zeros(3, dtype=np.float64)
+                        inner_count = 0
+                        outer_sum = np.zeros(3, dtype=np.float64)
+                        outer_count = 0
+                        radius = int(np.ceil(np.sqrt(2.0) * tile_size / 2.0)) + 2
+                        y0 = max(0, y - radius)
+                        y1 = min(height, y + radius + 1)
+                        x0 = max(0, x - radius)
+                        x1 = min(width, x + radius + 1)
+
+                        for py in range(y0, y1):
+                            dy = py - y
+                            for px in range(x0, x1):
+                                dx = px - x
+                                u = dx * cos + dy * sin
+                                v = dy * cos - dx * sin
+                                if (
+                                    u >= u0_values[side]
+                                    and u <= u1_values[side]
+                                    and v >= v0_values[side]
+                                    and v <= v1_values[side]
+                                ):
+                                    inner_count += 1
+                                    inner_sum[0] += image[py, px, 0]
+                                    inner_sum[1] += image[py, px, 1]
+                                    inner_sum[2] += image[py, px, 2]
+                                if (
+                                    u >= outer_u0[side]
+                                    and u <= outer_u1[side]
+                                    and v >= outer_v0[side]
+                                    and v <= outer_v1[side]
+                                ):
+                                    outer_count += 1
+                                    outer_sum[0] += image[py, px, 0]
+                                    outer_sum[1] += image[py, px, 1]
+                                    outer_sum[2] += image[py, px, 2]
+
+                        if inner_count > 0 and outer_count > 0:
+                            contrast = 0.0
+                            for channel in range(3):
+                                difference = (
+                                    inner_sum[channel] / inner_count
+                                    - outer_sum[channel] / outer_count
+                                )
+                                contrast += difference * difference
+                            contrast = np.sqrt(contrast)
+                            contrast /= 255.0 * np.sqrt(3.0)
+                            if contrast > maximum_contrast:
+                                maximum_contrast = contrast
+
+                    gradient_sum = 0.0
+                    radius = int(np.ceil(np.sqrt(2.0) * tile_size / 2.0)) + 1
+                    y0 = max(0, y - radius)
+                    y1 = min(height, y + radius + 1)
+                    x0 = max(0, x - radius)
+                    x1 = min(width, x + radius + 1)
+                    for py in range(y0, y1):
+                        dy = py - y
+                        for px in range(x0, x1):
+                            dx = px - x
+                            u = dx * cos + dy * sin
+                            v = dy * cos - dx * sin
+                            if abs(u) <= half and abs(v) <= half:
+                                gradient_sum += gradient[py, px]
+
+                    unary[y, x, label_index] = np.float32(
+                        alignment_weight * maximum_contrast
+                        + avoidance_weight
+                        * gradient_sum
+                        / (gradient_max * tile_size * tile_size)
+                    )
+        return unary
+
+
 def modular_angle_distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     delta = np.abs(a[..., None] - b[None, ...])
     return np.minimum(delta, np.pi / 2.0 - delta)
@@ -82,44 +198,53 @@ def build_orientation_field(
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
     unary = np.empty((height, width, orientations), dtype=np.float32)
 
-    gray = (
-        image[..., 0] * 0.299
-        + image[..., 1] * 0.587
-        + image[..., 2] * 0.114
-    )
-    from scipy import ndimage
-    gx = ndimage.sobel(gray, axis=1)
-    gy = ndimage.sobel(gray, axis=0)
-    normal = np.arctan2(gy, gx)
-    gradient_normalized = gradient / max(float(gradient.max()), 1.0)
-
-    for label, angle in enumerate(labels):
-        difference = np.abs(
-            ((normal - angle + np.pi / 4.0) % (np.pi / 2.0))
-            - np.pi / 4.0
+    if njit is not None:
+        unary = _compute_exact_costs_numba(
+            image,
+            gradient,
+            labels,
+            tile_size,
+            alignment_weight,
+            avoidance_weight,
         )
-        alignment = 1.0 - difference / (np.pi / 4.0)
-        unary[..., label] = (
-            alignment_weight
-            * gradient_normalized
-            * np.clip(alignment, 0.0, 1.0)
+    else:
+        gray = (
+            image[..., 0] * 0.299
+            + image[..., 1] * 0.587
+            + image[..., 2] * 0.114
         )
-
-    from .image import integral_image, rect_sum
-    gradient_integral = integral_image(gradient)
-    half = tile_size // 2
-    avoidance = np.empty((height, width), dtype=np.float32)
-    for y in range(height):
-        for x in range(width):
-            avoidance[y, x] = rect_sum(
-                gradient_integral,
-                y - half,
-                x - half,
-                y + half + 1,
-                x + half + 1,
+        from scipy import ndimage
+        gx = ndimage.sobel(gray, axis=1)
+        gy = ndimage.sobel(gray, axis=0)
+        normal = np.arctan2(gy, gx)
+        gradient_normalized = gradient / max(float(gradient.max()), 1.0)
+        for label, angle in enumerate(labels):
+            difference = np.abs(
+                ((normal - angle + np.pi / 4.0) % (np.pi / 2.0))
+                - np.pi / 4.0
             )
-    avoidance /= max(float(avoidance.max()), 1.0)
-    unary += avoidance_weight * avoidance[..., None]
+            alignment = 1.0 - difference / (np.pi / 4.0)
+            unary[..., label] = (
+                alignment_weight
+                * gradient_normalized
+                * np.clip(alignment, 0.0, 1.0)
+            )
+
+        from .image import integral_image, rect_sum
+        gradient_integral = integral_image(gradient)
+        half = tile_size // 2
+        avoidance = np.empty((height, width), dtype=np.float32)
+        for y in range(height):
+            for x in range(width):
+                avoidance[y, x] = rect_sum(
+                    gradient_integral,
+                    y - half,
+                    x - half,
+                    y + half + 1,
+                    x + half + 1,
+                )
+        avoidance /= max(float(avoidance.max()), 1.0)
+        unary += avoidance_weight * avoidance[..., None]
 
     pairwise = np.full(
         (orientations, orientations),
@@ -128,8 +253,8 @@ def build_orientation_field(
     )
     for i in range(orientations):
         for j in range(orientations):
-            delta = abs(labels[i] - labels[j])
-            circular = min(delta, np.pi / 2.0 - delta)
+            delta = abs(i - j)
+            circular = min(delta, orientations - delta)
             pairwise[i, j] = smoothness_weight * circular
 
     neighbors = []
