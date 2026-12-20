@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - ubuntu-latest
+        python:
+          - "3.12"
+          - "3.13"
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy pillow scipy numba rich tyro nanobind scikit-build-core pytest build
+
+      - name: Build wheel
+        run: python -m build --wheel --outdir dist
+
+      - name: Install wheel
+        run: python -m pip install dist/*.whl
+
+      - name: Test installed package
+        run: python -m pytest -q
+
+      - name: Benchmark smoke test
+        run: python benchmarks/benchmark.py --sizes 64 --tile-size 8 --orientations 8
