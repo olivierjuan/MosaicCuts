@@ -96,8 +96,9 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
         });
         return nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>(
             result, {num_sites}, owner);
-    } catch (GCException&) {
-        throw std::runtime_error("GCoptimization failed");
+    } catch (GCException& error) {
+        throw std::runtime_error(
+            error.message != nullptr ? error.message : "GCoptimization failed");
     } catch (const std::exception& error) {
         throw std::runtime_error(error.what());
     }

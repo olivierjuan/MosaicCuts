@@ -94,6 +94,7 @@ Dépendances prévues :
 - NumPy pour les tableaux échangés ;
 - Pillow pour le chargement des fichiers ;
 - SciPy pour Sobel et les opérations spatiales ;
+- Numba comme accélérateur optionnel des boucles géométriques ;
 - GCO-v3 pour l'alpha-expansion ;
 - BK MaxFlow pour les sous-graphes binaires ;
 - scikit-build-core pour la construction locale de l'extension ;
@@ -584,10 +585,12 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] rasterisation des tuiles en Python ;
 - [x] champ d'orientation via alpha-expansion ;
 - [x] packing initial sans chevauchement ;
+- [x] génération de couches candidates disjointes ;
+- [x] stitching initial des couches via BK ;
+- [x] validation des intersections finales ;
 - [x] CLI Tyro/Rich ;
-- [x] tests natifs, géométriques et synthétiques ;
+- [x] tests natifs, géométriques, couches et stitching ;
+- [ ] tables intégrales rotatives pour les régions exactes R1-R4/B1-B4 ;
 - [ ] optimisation directe complète des variables de visibilité ;
-- [ ] génération optionnelle des couches candidates ;
-- [ ] stitching optionnel des couches ;
 - [ ] benchmark multi-résolution ;
 - [ ] packaging distribuable et versionnage des wheels.

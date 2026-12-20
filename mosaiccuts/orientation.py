@@ -81,35 +81,45 @@ def build_orientation_field(
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
     unary = np.empty((height, width, orientations), dtype=np.float32)
-    from .tiles import tile_pixels
 
-    gradient_max = max(float(gradient.sum()), 1.0)
+    gray = (
+        image[..., 0] * 0.299
+        + image[..., 1] * 0.587
+        + image[..., 2] * 0.114
+    )
+    from scipy import ndimage
+    gx = ndimage.sobel(gray, axis=1)
+    gy = ndimage.sobel(gray, axis=0)
+    normal = np.arctan2(gy, gx)
+    gradient_normalized = gradient / max(float(gradient.max()), 1.0)
+
+    for label, angle in enumerate(labels):
+        difference = np.abs(
+            ((normal - angle + np.pi / 4.0) % (np.pi / 2.0))
+            - np.pi / 4.0
+        )
+        alignment = 1.0 - difference / (np.pi / 4.0)
+        unary[..., label] = (
+            alignment_weight
+            * gradient_normalized
+            * np.clip(alignment, 0.0, 1.0)
+        )
+
+    from .image import integral_image, rect_sum
+    gradient_integral = integral_image(gradient)
+    half = tile_size // 2
+    avoidance = np.empty((height, width), dtype=np.float32)
     for y in range(height):
         for x in range(width):
-            for label, angle in enumerate(labels):
-                alignment = edge_alignment_score(
-                    image,
-                    x,
-                    y,
-                    float(angle),
-                    tile_size,
-                )
-                py, px = tile_pixels(
-                    height,
-                    width,
-                    x,
-                    y,
-                    tile_size,
-                    float(angle),
-                )
-                gradient_sum = (
-                    float(gradient[py, px].sum()) if py.size else 0.0
-                )
-                avoidance = gradient_sum / gradient_max
-                unary[y, x, label] = (
-                    alignment_weight * alignment
-                    + avoidance_weight * avoidance
-                )
+            avoidance[y, x] = rect_sum(
+                gradient_integral,
+                y - half,
+                x - half,
+                y + half + 1,
+                x + half + 1,
+            )
+    avoidance /= max(float(avoidance.max()), 1.0)
+    unary += avoidance_weight * avoidance[..., None]
 
     pairwise = np.full(
         (orientations, orientations),

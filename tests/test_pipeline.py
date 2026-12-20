@@ -23,3 +23,12 @@ def test_synthetic_mosaic_has_no_overlap_and_valid_orientation():
     assert result.image.shape == image.shape
     assert result.orientation_field.shape == image.shape[:2]
     assert result.tiles
+
+
+def test_mosaic_reproduces_with_same_seed():
+    image = np.full((32, 32, 3), 127, dtype=np.uint8)
+    first = MosaicCuts(tile_size=6, orientations=8, seed=5).render(image)
+    second = MosaicCuts(tile_size=6, orientations=8, seed=5).render(image)
+
+    assert np.array_equal(first.image, second.image)
+    assert np.array_equal(first.orientation_field, second.orientation_field)

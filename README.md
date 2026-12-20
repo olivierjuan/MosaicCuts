@@ -80,6 +80,7 @@ Le moteur doit utiliser les implémentations suivantes :
 - **NumPy** pour les tableaux échangés avec C++ ;
 - **Pillow/OpenCV** ou une autre bibliothèque Python pour charger les images ;
 - **SciPy/NumPy** pour les tables intégrales, Sobel, le calcul des régions et le rendu.
+- **Numba** pour accélérer les boucles géométriques si elles deviennent le point chaud.
 - **Tyro** pour l'interface en ligne de commande typée ;
 - **Rich** pour les progressions, tableaux et messages de la CLI.
 
@@ -173,8 +174,10 @@ Une première implémentation fonctionnelle est disponible :
 - champ d'orientation via GCoptimization et alpha-expansion ;
 - rasterisation Python des tuiles carrées orientées ;
 - packing Python sans chevauchement ;
+- génération de couches candidates disjointes ;
+- stitching des couches avec la liaison BK MaxFlow ;
 - extension native nanobind ;
-- coupe maximale BK disponible via une liaison minimale ;
+- coûts orientés d'alignement et d'évitement ;
 - CLI Tyro avec affichage Rich ;
 - tests des solveurs, de la géométrie et du pipeline synthétique.
 
