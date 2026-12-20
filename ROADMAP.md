@@ -598,6 +598,8 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] benchmark reproductible mono-résolution ;
 - [x] benchmark multi-résolution reproductible ;
 - [x] workflow CI macOS/Linux ;
+- [x] capture des solutions après chaque alpha-expansion ;
+- [x] export GIF des champs d’orientation successifs ;
 - [ ] résultats comparatifs exécutés sur les deux plateformes ;
 - [x] packaging local wheel/sdist ;
 - [ ] versionnage de distributions publiables.

@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import colorsys
 from typing import Literal
 from PIL import Image
 from rich.console import Console
@@ -16,14 +17,48 @@ from .stitching import stitch_mosaic_layers
 from .visibility import optimize_visibility
 
 
+def field_to_rgb(field: np.ndarray, orientations: int) -> np.ndarray:
+    height, width = field.shape
+    frame = np.empty((height, width, 3), dtype=np.uint8)
+    palette = []
+    for label in range(orientations):
+        hue = (label / orientations) % 1.0
+        rgb = colorsys.hsv_to_rgb(hue, 0.75, 0.95)
+        palette.append(tuple(int(channel * 255) for channel in rgb))
+    palette_array = np.asarray(palette, dtype=np.uint8)
+    labels = np.clip(field, 0, orientations - 1)
+    frame = palette_array[labels]
+    return frame
+
+
 @dataclass(frozen=True)
 class MosaicResult:
     image: np.ndarray
     orientation_field: np.ndarray
     tiles: tuple[Tile, ...]
+    expansion_frames: tuple[np.ndarray, ...] = ()
 
     def save(self, path: str | Path) -> None:
         Image.fromarray(np.clip(self.image, 0, 255).astype(np.uint8), "RGB").save(path)
+
+    def save_expansion_gif(
+        self,
+        path: str | Path,
+        duration_ms: int = 100,
+    ) -> None:
+        if not self.expansion_frames:
+            raise ValueError("no expansion frames captured")
+        images = [
+            Image.fromarray(frame.astype(np.uint8), "RGB")
+            for frame in self.expansion_frames
+        ]
+        images[0].save(
+            path,
+            save_all=True,
+            append_images=images[1:],
+            duration=duration_ms,
+            loop=0,
+        )
 
 
 class MosaicCuts:
@@ -55,9 +90,13 @@ class MosaicCuts:
         self,
         source: str | Path | np.ndarray,
         progress: bool = False,
+        capture_expansions: bool = False,
+        gif_path: str | Path | None = None,
+        gif_duration_ms: int = 100,
     ) -> MosaicResult:
         image = load_rgb(source)
         height, width = image.shape[:2]
+        expansion_frames: list[np.ndarray] = []
 
         if progress:
             with Progress() as progress_bar:
@@ -85,6 +124,25 @@ class MosaicCuts:
                         ),
                     )
 
+                def capture_callback(
+                    pass_index: int,
+                    alpha: int,
+                    energy: int,
+                    changed: bool,
+                    labels: np.ndarray,
+                ) -> None:
+                    orientation_callback(
+                        pass_index,
+                        alpha,
+                        energy,
+                        changed,
+                    )
+                    if capture_expansions:
+                        field_frame = labels.reshape(height, width)
+                        expansion_frames.append(
+                            field_to_rgb(field_frame, self.orientations)
+                        )
+
                 field = build_orientation_field(
                     image,
                     gradient,
@@ -95,6 +153,11 @@ class MosaicCuts:
                     self.smoothness_weight,
                     self.iterations,
                     callback=orientation_callback,
+                    capture_callback=(
+                        capture_callback
+                        if capture_expansions
+                        else None
+                    ),
                 )
                 progress_bar.advance(task)
                 mosaic, tiles = (
@@ -117,6 +180,19 @@ class MosaicCuts:
                 progress_bar.advance(task)
         else:
             gradient = sobel_magnitude(image)
+            def capture_callback(
+                pass_index: int,
+                alpha: int,
+                energy: int,
+                changed: bool,
+                labels: np.ndarray,
+            ) -> None:
+                if capture_expansions:
+                    field_frame = labels.reshape(height, width)
+                    expansion_frames.append(
+                        field_to_rgb(field_frame, self.orientations)
+                    )
+
             field = build_orientation_field(
                 image,
                 gradient,
@@ -126,6 +202,11 @@ class MosaicCuts:
                 self.avoidance_weight,
                 self.smoothness_weight,
                 self.iterations,
+                capture_callback=(
+                    capture_callback
+                    if capture_expansions
+                    else None
+                ),
             )
             mosaic, tiles = (
                 self._pack_direct(image, field, gradient)
@@ -133,7 +214,19 @@ class MosaicCuts:
                 else self._pack(image, field)
             )
 
-        return MosaicResult(mosaic, field, tiles)
+        result = MosaicResult(
+            mosaic,
+            field,
+            tiles,
+            tuple(expansion_frames),
+        )
+        if gif_path is not None:
+            if not expansion_frames:
+                raise ValueError(
+                    "capture_expansions must be enabled when gif_path is provided"
+                )
+            result.save_expansion_gif(gif_path, gif_duration_ms)
+        return result
 
     def _pack_direct(
         self,

@@ -22,6 +22,8 @@ class MosaicCutsConfig:
     seed: int | None = None
     json: bool = False
     packing_method: Literal["layers", "direct"] = "layers"
+    gif: Path | None = None
+    gif_duration: int = 100
 
 
 def main() -> None:
@@ -38,7 +40,13 @@ def main() -> None:
     )
     console = Console()
 
-    result = engine.render(config.input, progress=not config.json)
+    result = engine.render(
+        config.input,
+        progress=not config.json,
+        capture_expansions=config.gif is not None,
+        gif_path=config.gif,
+        gif_duration_ms=config.gif_duration,
+    )
     result.save(config.output)
 
     if config.json:

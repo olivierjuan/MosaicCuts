@@ -7,6 +7,10 @@ from .orientation import compute_data_costs
 from .tiles import Tile, tile_pixels
 
 
+# Finite numeric substitute for the paper's infinite overlap penalty.
+OVERLAP_PENALTY = 1e12
+
+
 def optimize_visibility(
     image: np.ndarray,
     orientation_field: np.ndarray,
@@ -97,7 +101,7 @@ def optimize_visibility(
             overlap = len(pixel_sets[i].intersection(pixel_sets[j]))
             if overlap:
                 edges.append((i, j))
-                weights.append(float(overlap))
+                weights.append(OVERLAP_PENALTY)
 
     if edges:
         edge_array = np.asarray(edges, dtype=np.int32).reshape(-1, 2)

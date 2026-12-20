@@ -225,6 +225,16 @@ python -m mosaiccuts \
   --packing-method direct
 ```
 
+Extraire un GIF de la construction du champ d’orientation :
+
+```bash
+python -m mosaiccuts \
+  --input image.jpg \
+  --output mosaic.png \
+  --gif expansion.gif \
+  --gif-duration 100
+```
+
 Benchmark reproductible :
 
 ```bash

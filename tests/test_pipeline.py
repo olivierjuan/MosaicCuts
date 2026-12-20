@@ -1,7 +1,10 @@
 import numpy as np
+from pathlib import Path
+import tempfile
 
 from mosaiccuts import MosaicCuts
 from mosaiccuts.tiles import tile_pixels
+from mosaiccuts.visibility import OVERLAP_PENALTY
 
 
 def test_synthetic_mosaic_has_no_overlap_and_valid_orientation():
@@ -81,3 +84,30 @@ def test_layers_and_direct_modes_have_valid_results():
             )
             assert not np.any(occupied[py, px])
             occupied[py, px] = True
+
+
+def test_expansion_capture_and_gif():
+    image = np.zeros((24, 24, 3), dtype=np.uint8)
+    image[:, 12:, :] = 200
+    result = MosaicCuts(
+        tile_size=6,
+        orientations=8,
+        iterations=1,
+        seed=3,
+    ).render(
+        image,
+        capture_expansions=True,
+    )
+
+    assert result.expansion_frames
+    assert all(frame.shape == image.shape for frame in result.expansion_frames)
+
+    with tempfile.TemporaryDirectory() as directory:
+        gif_path = Path(directory) / "expansion.gif"
+        result.save_expansion_gif(gif_path, duration_ms=20)
+        assert gif_path.exists()
+        assert gif_path.stat().st_size > 0
+
+
+def test_overlap_penalty_dominates_unary_costs():
+    assert OVERLAP_PENALTY > 1e9

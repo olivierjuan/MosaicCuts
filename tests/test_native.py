@@ -49,3 +49,26 @@ def test_alpha_expansion_callback_reports_energy():
     assert labels.shape == (4,)
     assert updates
     assert all(len(update) == 4 for update in updates)
+
+
+def test_alpha_expansion_capture_reports_label_frames():
+    unary = np.array(
+        [[100, 0], [100, 0], [0, 100], [0, 100]],
+        dtype=np.float32,
+    )
+    pairwise = np.array([[0, 10], [10, 0]], dtype=np.float32)
+    neighbors = np.array([[0, 1], [1, 3], [0, 2], [2, 3]], dtype=np.int32)
+    frames = []
+
+    labels = _native.alpha_expansion_capture(
+        unary,
+        pairwise,
+        neighbors,
+        2,
+        lambda pass_index, alpha, energy, changed, frame:
+        frames.append((pass_index, alpha, int(energy), bool(changed), frame.copy())),
+    )
+
+    assert labels.shape == (4,)
+    assert frames
+    assert all(frame.shape == (4,) for _, _, _, _, frame in frames)
