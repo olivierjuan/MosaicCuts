@@ -584,6 +584,8 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] chargement RGB et gradients Python ;
 - [x] rasterisation des tuiles en Python ;
 - [x] champ d'orientation via alpha-expansion ;
+- [x] coûts exacts R/B accélérés par Numba ;
+- [x] mode direct des variables de visibilité ;
 - [x] packing initial sans chevauchement ;
 - [x] génération de couches candidates disjointes ;
 - [x] stitching initial des couches via BK ;

@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import numpy as np
+
+from . import _native
+from .tiles import Tile, tile_pixels
+
+
+def optimize_visibility(
+    image: np.ndarray,
+    orientation_field: np.ndarray,
+    gradient: np.ndarray,
+    tile_size: int,
+    orientations: int,
+    seed: int | None = None,
+) -> tuple[Tile, ...]:
+    del seed
+    height, width = image.shape[:2]
+    step = max(1, tile_size // 2)
+    candidates: list[Tile] = []
+    masks: list[tuple[np.ndarray, np.ndarray]] = []
+
+    for y in range(step // 2, height, step):
+        for x in range(step // 2, width, step):
+            label = int(orientation_field[y, x]) % orientations
+            angle = np.pi / 2.0 * label / orientations
+            py, px = tile_pixels(
+                height,
+                width,
+                x,
+                y,
+                tile_size,
+                angle,
+            )
+            if py.size == 0:
+                continue
+            candidates.append(Tile(
+                center_x=x,
+                center_y=y,
+                orientation=label,
+                average_colour=(0.0, 0.0, 0.0),
+            ))
+            masks.append((py, px))
+
+    if not candidates:
+        return ()
+
+    gradient_max = max(float(gradient.max()), 1.0)
+    cost_keep = np.empty(len(candidates), dtype=np.float64)
+    cost_remove = np.ones(len(candidates), dtype=np.float64)
+    for i, (py, px) in enumerate(masks):
+        gradient_sum = float(gradient[py, px].sum())
+        cost_keep[i] = 0.02 * gradient_sum / gradient_max
+
+    occupied_masks = [
+        np.zeros((height, width), dtype=bool)
+        for _ in candidates
+    ]
+    for i, (py, px) in enumerate(masks):
+        occupied_masks[i][py, px] = True
+
+    edges: list[tuple[int, int]] = []
+    weights: list[float] = []
+    for i in range(len(candidates)):
+        for j in range(i + 1, len(candidates)):
+            overlap = int(np.count_nonzero(
+                occupied_masks[i] & occupied_masks[j]
+            ))
+            if overlap:
+                edges.append((i, j))
+                weights.append(float(overlap))
+
+    if edges:
+        edge_array = np.asarray(edges, dtype=np.int32).reshape(-1, 2)
+        weight_array = np.asarray(weights, dtype=np.float64)
+        labels = _native.binary_cut(
+            cost_keep,
+            cost_remove,
+            edge_array,
+            weight_array,
+        )
+    else:
+        labels = np.zeros(len(candidates), dtype=np.int32)
+
+    selected: list[Tile] = []
+    occupied = np.zeros((height, width), dtype=bool)
+    for i, tile in enumerate(candidates):
+        if labels[i] != 0:
+            continue
+        py, px = masks[i]
+        if np.any(occupied[py, px]):
+            continue
+        occupied[py, px] = True
+        pixels = image[py, px]
+        colour = tuple(float(value) for value in pixels.mean(axis=0))
+        selected.append(Tile(
+            center_x=tile.center_x,
+            center_y=tile.center_y,
+            orientation=tile.orientation,
+            average_colour=colour,
+        ))
+
+    return tuple(selected)

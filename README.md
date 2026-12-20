@@ -195,6 +195,10 @@ Une mosaïque générée par le pipeline Python à partir de *Starry Night* est 
 
 ![Exemple MosaicCuts](samples/starry_comparison_small.png)
 
+Une variante utilisant directement les variables de visibilité est disponible :
+
+![Exemple direct MosaicCuts](samples/starry_comparison_direct.png)
+
 Reproduire cet exemple :
 
 ```bash
@@ -204,4 +208,15 @@ python -m mosaiccuts \
   --tile-size 10 \
   --orientations 16 \
   --seed 42
+```
+
+Sélectionner l’optimisation directe des variables de visibilité :
+
+```bash
+python -m mosaiccuts \
+  --input samples/starry_input_small.png \
+  --output samples/starry_mosaic_direct.png \
+  --tile-size 10 \
+  --orientations 16 \
+  --packing-method direct
 ```

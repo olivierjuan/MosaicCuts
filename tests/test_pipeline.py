@@ -32,3 +32,21 @@ def test_mosaic_reproduces_with_same_seed():
 
     assert np.array_equal(first.image, second.image)
     assert np.array_equal(first.orientation_field, second.orientation_field)
+
+
+def test_direct_visibility_mode_has_no_overlap():
+    image = np.zeros((32, 32, 3), dtype=np.uint8)
+    image[8:24, 8:24] = 200
+    result = MosaicCuts(
+        tile_size=6,
+        orientations=8,
+        seed=3,
+        packing_method="direct",
+    ).render(image)
+
+    occupied = np.zeros((32, 32), dtype=bool)
+    for tile in result.tiles:
+        angle = np.pi / 2.0 * tile.orientation / 8
+        py, px = tile_pixels(32, 32, tile.center_x, tile.center_y, 6, angle)
+        assert not np.any(occupied[py, px])
+        occupied[py, px] = True
