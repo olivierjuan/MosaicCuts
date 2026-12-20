@@ -1,7 +1,10 @@
 import numpy as np
 
 from mosaiccuts.tiles import tile_pixels
-from mosaiccuts.orientation import edge_alignment_score
+from mosaiccuts.orientation import (
+    edge_alignment_score,
+    _oriented_region_mean,
+)
 
 
 def test_square_rasterization_is_symmetric_at_zero_angle():
@@ -27,3 +30,120 @@ def test_oriented_region_alignment_is_bounded():
     score = edge_alignment_score(image, 6, 6, 0.0, 8)
 
     assert 0.0 <= score <= 1.0
+
+
+def test_oriented_region_mean_on_vertical_half_image():
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    image[:, 10:, :] = 255
+
+    inner = _oriented_region_mean(
+        image,
+        center_x=10,
+        center_y=10,
+        angle=0.0,
+        u0=0.0,
+        u1=4.0,
+        v0=-4.0,
+        v1=4.0,
+    )
+    outer = _oriented_region_mean(
+        image,
+        center_x=10,
+        center_y=10,
+        angle=0.0,
+        u0=4.0,
+        u1=8.0,
+        v0=-4.0,
+        v1=4.0,
+    )
+
+    assert inner.mean() > 0.0
+    assert outer.mean() == 255.0
+
+
+def test_oriented_region_mean_is_translation_invariant():
+    image = np.full((30, 30, 3), 127, dtype=np.uint8)
+
+    at_left = _oriented_region_mean(
+        image,
+        center_x=8,
+        center_y=15,
+        angle=np.pi / 6.0,
+        u0=-4.0,
+        u1=4.0,
+        v0=-4.0,
+        v1=4.0,
+    )
+    at_right = _oriented_region_mean(
+        image,
+        center_x=22,
+        center_y=15,
+        angle=np.pi / 6.0,
+        u0=-4.0,
+        u1=4.0,
+        v0=-4.0,
+        v1=4.0,
+    )
+
+    np.testing.assert_allclose(at_left, at_right)
+    np.testing.assert_allclose(at_left, [127.0, 127.0, 127.0])
+
+
+def test_edge_alignment_score_detects_vertical_boundary():
+    image = np.zeros((30, 30, 3), dtype=np.uint8)
+    image[:, 15:, :] = 255
+
+    vertical_score = edge_alignment_score(
+        image,
+        center_x=15,
+        center_y=15,
+        angle=0.0,
+        tile_size=10,
+    )
+    assert vertical_score > 0.0
+
+
+def test_edge_alignment_score_is_zero_on_uniform_image():
+    image = np.full((30, 30, 3), 93, dtype=np.uint8)
+
+    for angle in (0.0, np.pi / 8.0, np.pi / 4.0):
+        score = edge_alignment_score(
+            image,
+            center_x=15,
+            center_y=15,
+            angle=angle,
+            tile_size=10,
+        )
+        assert score == 0.0
+
+
+def test_oriented_region_mean_handles_image_boundary():
+    image = np.full((12, 12, 3), 127, dtype=np.uint8)
+
+    mean = _oriented_region_mean(
+        image,
+        center_x=0,
+        center_y=0,
+        angle=0.0,
+        u0=-5.0,
+        u1=5.0,
+        v0=-5.0,
+        v1=5.0,
+    )
+
+    np.testing.assert_allclose(mean, [127.0, 127.0, 127.0])
+
+
+def test_horizontal_boundary_alignment():
+    image = np.zeros((30, 30, 3), dtype=np.uint8)
+    image[15:, :, :] = 255
+
+    horizontal_score = edge_alignment_score(
+        image,
+        center_x=15,
+        center_y=15,
+        angle=np.pi / 2.0,
+        tile_size=10,
+    )
+
+    assert horizontal_score > 0.0
