@@ -184,6 +184,67 @@ def modular_angle_distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.minimum(delta, np.pi / 2.0 - delta)
 
 
+def compute_data_costs(
+    image: np.ndarray,
+    gradient: np.ndarray,
+    tile_size: int,
+    orientations: int,
+    alignment_weight: float,
+    avoidance_weight: float,
+) -> np.ndarray:
+    height, width = image.shape[:2]
+    labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
+    if njit is not None and height * width * orientations <= 750_000:
+        return _compute_exact_costs_numba(
+            image,
+            gradient,
+            labels,
+            tile_size,
+            alignment_weight,
+            avoidance_weight,
+        )
+
+    unary = np.empty((height, width, orientations), dtype=np.float32)
+    gray = (
+        image[..., 0] * 0.299
+        + image[..., 1] * 0.587
+        + image[..., 2] * 0.114
+    )
+    from scipy import ndimage
+    gx = ndimage.sobel(gray, axis=1)
+    gy = ndimage.sobel(gray, axis=0)
+    normal = np.arctan2(gy, gx)
+    gradient_normalized = gradient / max(float(gradient.max()), 1.0)
+    for label, angle in enumerate(labels):
+        difference = np.abs(
+            ((normal - angle + np.pi / 4.0) % (np.pi / 2.0))
+            - np.pi / 4.0
+        )
+        alignment = 1.0 - difference / (np.pi / 4.0)
+        unary[..., label] = (
+            alignment_weight
+            * gradient_normalized
+            * np.clip(alignment, 0.0, 1.0)
+        )
+
+    from .image import integral_image, rect_sum
+    gradient_integral = integral_image(gradient)
+    half = tile_size // 2
+    avoidance = np.empty((height, width), dtype=np.float32)
+    for y in range(height):
+        for x in range(width):
+            avoidance[y, x] = rect_sum(
+                gradient_integral,
+                y - half,
+                x - half,
+                y + half + 1,
+                x + half + 1,
+            )
+    avoidance /= max(float(avoidance.max()), 1.0)
+    unary += avoidance_weight * avoidance[..., None]
+    return unary
+
+
 def build_orientation_field(
     image: np.ndarray,
     gradient: np.ndarray,

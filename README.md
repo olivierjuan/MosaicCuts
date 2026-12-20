@@ -178,6 +178,9 @@ Une première implémentation fonctionnelle est disponible :
 - stitching des couches avec la liaison BK MaxFlow ;
 - extension native nanobind ;
 - coûts orientés d'alignement et d'évitement ;
+- coûts exacts R/B accélérés par Numba ;
+- tables intégrales rotatives pour les régions R/B ;
+- mode direct des variables de visibilité ;
 - CLI Tyro avec affichage Rich ;
 - tests des solveurs, de la géométrie et du pipeline synthétique.
 

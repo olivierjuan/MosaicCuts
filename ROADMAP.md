@@ -592,8 +592,8 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] validation des intersections finales ;
 - [x] CLI Tyro/Rich ;
 - [x] tests natifs, géométriques, couches et stitching ;
-- [ ] tables intégrales rotatives pour les régions exactes R1-R4/B1-B4 ;
-- [ ] optimisation directe complète des variables de visibilité ;
+- [x] tables intégrales rotatives pour les régions R1-R4/B1-B4 ;
+- [x] optimisation directe des variables de visibilité avec coûts exacts et validation des recouvrements ;
 - [x] benchmark reproductible mono-résolution ;
 - [x] benchmark multi-résolution reproductible ;
 - [x] workflow CI macOS/Linux ;

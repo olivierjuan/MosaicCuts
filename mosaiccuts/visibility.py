@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import _native
+from .orientation import compute_data_costs
 from .tiles import Tile, tile_pixels
 
 
@@ -13,6 +14,8 @@ def optimize_visibility(
     tile_size: int,
     orientations: int,
     seed: int | None = None,
+    alignment_weight: float = -50.0,
+    avoidance_weight: float = 20.0,
 ) -> tuple[Tile, ...]:
     del seed
     height, width = image.shape[:2]
@@ -45,12 +48,24 @@ def optimize_visibility(
     if not candidates:
         return ()
 
-    gradient_max = max(float(gradient.max()), 1.0)
+    data_costs = compute_data_costs(
+        image,
+        gradient,
+        tile_size,
+        orientations,
+        alignment_weight=alignment_weight,
+        avoidance_weight=avoidance_weight,
+    )
     cost_keep = np.empty(len(candidates), dtype=np.float64)
     cost_remove = np.ones(len(candidates), dtype=np.float64)
-    for i, (py, px) in enumerate(masks):
-        gradient_sum = float(gradient[py, px].sum())
-        cost_keep[i] = 0.02 * gradient_sum / gradient_max
+    for i, tile in enumerate(candidates):
+        cost_keep[i] = float(
+            data_costs[
+                tile.center_y,
+                tile.center_x,
+                tile.orientation,
+            ]
+        )
 
     pixel_sets = [
         set(

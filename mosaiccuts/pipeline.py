@@ -127,6 +127,8 @@ class MosaicCuts:
             self.tile_size,
             self.orientations,
             seed=self.seed,
+            alignment_weight=self.alignment_weight,
+            avoidance_weight=self.avoidance_weight,
         )
 
         output = image.copy()
