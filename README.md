@@ -181,6 +181,7 @@ Une première implémentation fonctionnelle est disponible :
 - coûts exacts R/B accélérés par Numba ;
 - tables intégrales rotatives pour les régions R/B ;
 - mode direct des variables de visibilité ;
+- callback Python sur chaque passe alpha-expansion avec énergie courante ;
 - CLI Tyro avec affichage Rich ;
 - tests des solveurs, de la géométrie et du pipeline synthétique.
 

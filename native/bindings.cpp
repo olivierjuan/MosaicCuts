@@ -105,6 +105,96 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
 }
 
 nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>
+alpha_expansion_callback(
+    nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
+    nb::ndarray<const float, nb::ndim<2>, nb::c_contig> pairwise,
+    nb::ndarray<const std::int32_t, nb::ndim<2>, nb::c_contig> neighbors,
+    int iterations,
+    nb::callable callback) {
+    const std::size_t num_sites = unary.shape(0);
+    const std::size_t num_labels = unary.shape(1);
+
+    if (pairwise.shape(0) != num_labels || pairwise.shape(1) != num_labels) {
+        throw nb::value_error("pairwise must have shape (num_labels, num_labels)");
+    }
+    if (neighbors.shape(1) != 2) {
+        throw nb::value_error("neighbors must have shape (edge_count, 2)");
+    }
+
+    const double scale = scale_for_gco(
+        unary.data(), unary.size(),
+        reinterpret_cast<const float*>(neighbors.data()), neighbors.shape(0),
+        pairwise.data(), pairwise.size());
+
+    try {
+        GCoptimizationGeneralGraph gc(
+            static_cast<int>(num_sites),
+            static_cast<int>(num_labels));
+
+        std::vector<std::int32_t> data(unary.size());
+        for (std::size_t i = 0; i < unary.size(); ++i) {
+            data[i] = static_cast<std::int32_t>(
+                std::llround(unary.data()[i] * scale));
+        }
+        gc.setDataCost(reinterpret_cast<int*>(data.data()));
+
+        for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
+            for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
+                gc.setSmoothCost(
+                    static_cast<int>(l1),
+                    static_cast<int>(l2),
+                    static_cast<int>(std::llround(
+                        pairwise.data()[l1 * num_labels + l2] * scale)));
+            }
+        }
+
+        for (std::size_t i = 0; i < neighbors.shape(0); ++i) {
+            const int site0 = neighbors(i, 0);
+            const int site1 = neighbors(i, 1);
+            if (site0 < 0 || site1 < 0 ||
+                site0 >= static_cast<int>(num_sites) ||
+                site1 >= static_cast<int>(num_sites)) {
+                throw nb::index_error("neighbor index outside the labelling");
+            }
+            gc.setNeighbors(site0, site1);
+        }
+
+        int pass = 0;
+        while (iterations < 0 || pass < iterations) {
+            bool changed_this_pass = false;
+            for (int alpha = 0; alpha < static_cast<int>(num_labels); ++alpha) {
+                const bool changed = gc.alpha_expansion(alpha);
+                changed_this_pass = changed_this_pass || changed;
+                const long long energy =
+                    static_cast<long long>(gc.compute_energy());
+                callback(pass, alpha, energy, changed);
+            }
+            ++pass;
+            if (iterations < 0 && !changed_this_pass) {
+                break;
+            }
+        }
+
+        std::int32_t* result = new std::int32_t[num_sites];
+        for (std::size_t i = 0; i < num_sites; ++i) {
+            result[i] = static_cast<std::int32_t>(
+                gc.whatLabel(static_cast<int>(i)));
+        }
+
+        nb::capsule owner(result, [](void* pointer) noexcept {
+            delete[] static_cast<std::int32_t*>(pointer);
+        });
+        return nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>(
+            result, {num_sites}, owner);
+    } catch (GCException& error) {
+        throw std::runtime_error(
+            error.message != nullptr ? error.message : "GCoptimization failed");
+    } catch (const std::exception& error) {
+        throw std::runtime_error(error.what());
+    }
+}
+
+nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>
 binary_cut(nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost0,
            nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost1,
            nb::ndarray<const std::int32_t, nb::ndim<2>, nb::c_contig> edges,
@@ -161,6 +251,10 @@ NB_MODULE(_native, module) {
     module.def("alpha_expansion", &alpha_expansion,
                nb::arg("unary"), nb::arg("pairwise"),
                nb::arg("neighbors"), nb::arg("iterations") = -1);
+    module.def("alpha_expansion_callback", &alpha_expansion_callback,
+               nb::arg("unary"), nb::arg("pairwise"),
+               nb::arg("neighbors"), nb::arg("iterations") = -1,
+               nb::arg("callback"));
     module.def("binary_cut", &binary_cut,
                nb::arg("cost0"), nb::arg("cost1"),
                nb::arg("edges"), nb::arg("edge_weights"));

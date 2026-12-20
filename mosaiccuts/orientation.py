@@ -254,6 +254,7 @@ def build_orientation_field(
     avoidance_weight: float = 20.0,
     smoothness_weight: float = 20.0,
     iterations: int = 5,
+    callback=None,
 ) -> np.ndarray:
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
@@ -328,10 +329,20 @@ def build_orientation_field(
                 neighbors.append((site, site + width))
     neighbor_array = np.asarray(neighbors, dtype=np.int32)
 
-    labels_result = _native.alpha_expansion(
-        unary.reshape(height * width, orientations),
-        pairwise,
-        neighbor_array,
-        iterations,
-    )
+    flat_unary = unary.reshape(height * width, orientations)
+    if callback is None:
+        labels_result = _native.alpha_expansion(
+            flat_unary,
+            pairwise,
+            neighbor_array,
+            iterations,
+        )
+    else:
+        labels_result = _native.alpha_expansion_callback(
+            flat_unary,
+            pairwise,
+            neighbor_array,
+            iterations,
+            callback,
+        )
     return labels_result.reshape(height, width)

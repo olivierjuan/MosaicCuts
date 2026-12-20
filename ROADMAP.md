@@ -580,6 +580,7 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] sources GCO et BK intégrées dans `native/vendor` ;
 - [x] extension nanobind construite ;
 - [x] alpha-expansion accessible depuis Python ;
+- [x] callback Python sur les passes alpha-expansion avec énergie GCO ;
 - [x] coupe binaire BK accessible depuis Python ;
 - [x] chargement RGB et gradients Python ;
 - [x] rasterisation des tuiles en Python ;

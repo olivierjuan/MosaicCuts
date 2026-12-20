@@ -62,8 +62,29 @@ class MosaicCuts:
         if progress:
             with Progress() as progress_bar:
                 task = progress_bar.add_task("Generating mosaic", total=4)
+                orientation_task = progress_bar.add_task(
+                    "Optimizing orientations",
+                    total=max(1, self.iterations * self.orientations),
+                    visible=True,
+                )
                 gradient = sobel_magnitude(image)
                 progress_bar.advance(task)
+                def orientation_callback(
+                    pass_index: int,
+                    alpha: int,
+                    energy: int,
+                    changed: bool,
+                ) -> None:
+                    status = "changed" if changed else "unchanged"
+                    progress_bar.update(
+                        orientation_task,
+                        advance=1,
+                        description=(
+                            f"Orientations pass {pass_index + 1}, "
+                            f"alpha {alpha}: energy {energy} ({status})"
+                        ),
+                    )
+
                 field = build_orientation_field(
                     image,
                     gradient,
@@ -73,6 +94,7 @@ class MosaicCuts:
                     self.avoidance_weight,
                     self.smoothness_weight,
                     self.iterations,
+                    callback=orientation_callback,
                 )
                 progress_bar.advance(task)
                 mosaic, tiles = (
