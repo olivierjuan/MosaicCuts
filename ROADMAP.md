@@ -571,3 +571,23 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - une exécution reproductible ;
 - une implémentation C++ utilisée directement par Python ;
 - des tests C++ et Python couvrant les invariants essentiels.
+
+## État d'avancement
+
+- [x] dépôt Python/C++ initial ;
+- [x] dépendances locales configurées ;
+- [x] sources GCO et BK intégrées dans `native/vendor` ;
+- [x] extension nanobind construite ;
+- [x] alpha-expansion accessible depuis Python ;
+- [x] coupe binaire BK accessible depuis Python ;
+- [x] chargement RGB et gradients Python ;
+- [x] rasterisation des tuiles en Python ;
+- [x] champ d'orientation via alpha-expansion ;
+- [x] packing initial sans chevauchement ;
+- [x] CLI Tyro/Rich ;
+- [x] tests natifs, géométriques et synthétiques ;
+- [ ] optimisation directe complète des variables de visibilité ;
+- [ ] génération optionnelle des couches candidates ;
+- [ ] stitching optionnel des couches ;
+- [ ] benchmark multi-résolution ;
+- [ ] packaging distribuable et versionnage des wheels.

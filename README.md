@@ -166,6 +166,39 @@ Les invariants obligatoires sont :
 
 ## État du projet
 
-Le dépôt contient actuellement les publications de référence et la feuille de route. L'implémentation C++/Python reste à développer.
+Une première implémentation fonctionnelle est disponible :
+
+- chargement des images NumPy/Pillow ;
+- gradient Sobel ;
+- champ d'orientation via GCoptimization et alpha-expansion ;
+- rasterisation Python des tuiles carrées orientées ;
+- packing Python sans chevauchement ;
+- extension native nanobind ;
+- coupe maximale BK disponible via une liaison minimale ;
+- CLI Tyro avec affichage Rich ;
+- tests des solveurs, de la géométrie et du pipeline synthétique.
+
+Le packaging local est construit avec CMake et scikit-build-core.
+
+## Licences natives
+
+GCO est fourni pour un usage de recherche selon sa licence fournie dans `native/vendor/gco/GCO_README.TXT`. BK MaxFlow est distribué sous GPLv3. Les notices sont regroupées dans [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Une revue de licence est requise avant toute redistribution ou tout usage commercial.
 
 Voir [ROADMAP.md](ROADMAP.md) pour les phases détaillées, les paramètres initiaux, les tests, les benchmarks et l'ordre d'implémentation.
+
+## Exemple
+
+Une mosaïque générée par le pipeline Python à partir de *Starry Night* est disponible dans [samples/starry_comparison_small.png](samples/starry_comparison_small.png).
+
+![Exemple MosaicCuts](samples/starry_comparison_small.png)
+
+Reproduire cet exemple :
+
+```bash
+python -m mosaiccuts \
+  --input samples/starry_input_small.png \
+  --output samples/starry_mosaic_small.png \
+  --tile-size 10 \
+  --orientations 16 \
+  --seed 42
+```

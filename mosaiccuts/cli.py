@@ -1,0 +1,54 @@
+from dataclasses import dataclass
+from pathlib import Path
+
+import tyro
+from rich.console import Console
+from rich.table import Table
+
+from .pipeline import MosaicCuts
+
+
+@dataclass
+class MosaicCutsConfig:
+    input: Path
+    output: Path = Path("mosaic.png")
+    tile_size: int = 30
+    orientations: int = 32
+    alignment_weight: float = -50.0
+    avoidance_weight: float = 20.0
+    smoothness_weight: float = 20.0
+    iterations: int = 5
+    seed: int | None = None
+    json: bool = False
+
+
+def main() -> None:
+    config = tyro.cli(MosaicCutsConfig)
+    engine = MosaicCuts(
+        tile_size=config.tile_size,
+        orientations=config.orientations,
+        alignment_weight=config.alignment_weight,
+        avoidance_weight=config.avoidance_weight,
+        smoothness_weight=config.smoothness_weight,
+        iterations=config.iterations,
+        seed=config.seed,
+    )
+    console = Console()
+
+    result = engine.render(config.input, progress=not config.json)
+    result.save(config.output)
+
+    if config.json:
+        print(
+            f'{{"output": "{config.output}", "tiles": {len(result.tiles)}, '
+            f'"width": {result.image.shape[1]}, "height": {result.image.shape[0]}}}'
+        )
+        return
+
+    table = Table(title="MosaicCuts")
+    table.add_row("Output", str(config.output))
+    table.add_row("Size", f"{result.image.shape[1]}x{result.image.shape[0]}")
+    table.add_row("Tiles", str(len(result.tiles)))
+    table.add_row("Orientations", str(config.orientations))
+    table.add_row("Tile size", str(config.tile_size))
+    console.print(table)

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["scikit-build-core>=1.2", "nanobind>=2.9"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "mosaiccuts"
+version = "0.1.0"
+description = "Classic mosaic generation with native graph-cut solvers"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2",
+    "pillow>=11",
+    "scipy>=1.14",
+    "rich>=13",
+    "tyro>=0.9",
+]
+
+[project.scripts]
+mosaiccuts = "mosaiccuts.cli:main"
+
+[tool.scikit-build]
+wheel.packages = ["mosaiccuts"]
+cmake.build-type = "Release"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

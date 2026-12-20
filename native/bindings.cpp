@@ -1,0 +1,166 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <maxflow/graph.h>
+#include "GCoptimization.h"
+
+namespace nb = nanobind;
+
+namespace {
+double scale_for_gco(const float* unary,
+                     std::size_t unary_size,
+                     const float* neighbors,
+                     std::size_t neighbor_count,
+                     const float* pairwise,
+                     std::size_t pairwise_size) {
+    float maximum = 1.0f;
+    for (std::size_t i = 0; i < unary_size; ++i) {
+        maximum = std::max(maximum, std::abs(unary[i]));
+    }
+    for (std::size_t i = 0; i < pairwise_size; ++i) {
+        maximum = std::max(maximum, std::abs(pairwise[i]));
+    }
+    (void)neighbors;
+    (void)neighbor_count;
+    constexpr float target = 100000.0f;
+    return target / static_cast<double>(maximum);
+}
+}
+
+nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>
+alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
+                nb::ndarray<const float, nb::ndim<2>, nb::c_contig> pairwise,
+                nb::ndarray<const std::int32_t, nb::ndim<2>, nb::c_contig> neighbors,
+                int iterations) {
+    const std::size_t num_sites = unary.shape(0);
+    const std::size_t num_labels = unary.shape(1);
+
+    if (pairwise.shape(0) != num_labels || pairwise.shape(1) != num_labels) {
+        throw nb::value_error("pairwise must have shape (num_labels, num_labels)");
+    }
+    if (neighbors.shape(1) != 2) {
+        throw nb::value_error("neighbors must have shape (edge_count, 2)");
+    }
+
+    const double scale = scale_for_gco(
+        unary.data(), unary.size(),
+        reinterpret_cast<const float*>(neighbors.data()), neighbors.shape(0),
+        pairwise.data(), pairwise.size());
+
+    try {
+        GCoptimizationGeneralGraph gc(
+            static_cast<int>(num_sites),
+            static_cast<int>(num_labels));
+
+        std::vector<std::int32_t> data(unary.size());
+        for (std::size_t i = 0; i < unary.size(); ++i) {
+            const double value = unary.data()[i] * scale;
+            data[i] = static_cast<std::int32_t>(std::llround(value));
+        }
+        gc.setDataCost(reinterpret_cast<int*>(data.data()));
+
+        for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
+            for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
+                const double value = pairwise.data()[l1 * num_labels + l2] * scale;
+                gc.setSmoothCost(
+                    static_cast<int>(l1),
+                    static_cast<int>(l2),
+                    static_cast<int>(std::llround(value)));
+            }
+        }
+
+        for (std::size_t i = 0; i < neighbors.shape(0); ++i) {
+            const int site0 = neighbors(i, 0);
+            const int site1 = neighbors(i, 1);
+            if (site0 < 0 || site1 < 0 ||
+                site0 >= static_cast<int>(num_sites) ||
+                site1 >= static_cast<int>(num_sites)) {
+                throw nb::index_error("neighbor index outside the labelling");
+            }
+            gc.setNeighbors(site0, site1);
+        }
+
+        gc.expansion(iterations);
+
+        std::int32_t* result = new std::int32_t[num_sites];
+        for (std::size_t i = 0; i < num_sites; ++i) {
+            result[i] = static_cast<std::int32_t>(gc.whatLabel(static_cast<int>(i)));
+        }
+
+        nb::capsule owner(result, [](void* pointer) noexcept {
+            delete[] static_cast<std::int32_t*>(pointer);
+        });
+        return nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>(
+            result, {num_sites}, owner);
+    } catch (GCException&) {
+        throw std::runtime_error("GCoptimization failed");
+    } catch (const std::exception& error) {
+        throw std::runtime_error(error.what());
+    }
+}
+
+nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>
+binary_cut(nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost0,
+           nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost1,
+           nb::ndarray<const std::int32_t, nb::ndim<2>, nb::c_contig> edges,
+           nb::ndarray<const double, nb::ndim<1>, nb::c_contig> edge_weights) {
+    if (cost0.size() != cost1.size()) {
+        throw nb::value_error("cost0 and cost1 must have the same length");
+    }
+    if (edges.shape(1) != 2) {
+        throw nb::value_error("edges must have shape (edge_count, 2)");
+    }
+    if (edges.shape(0) != edge_weights.size()) {
+        throw nb::value_error("edge_weights must have one value per edge");
+    }
+
+    using GraphType = maxflowLib::Graph<double, double, double>;
+    GraphType graph(static_cast<int>(cost0.size()),
+                    static_cast<int>(edges.shape(0)));
+    GraphType::node_id* nodes = new GraphType::node_id[cost0.size()];
+    for (std::size_t i = 0; i < cost0.size(); ++i) {
+        nodes[i] = graph.add_node();
+        graph.add_tweights(nodes[i], cost1.data()[i], cost0.data()[i]);
+    }
+    for (std::size_t i = 0; i < edges.shape(0); ++i) {
+        const int a = edges(i, 0);
+        const int b = edges(i, 1);
+        if (a < 0 || b < 0 ||
+            a >= static_cast<int>(cost0.size()) ||
+            b >= static_cast<int>(cost0.size())) {
+            delete[] nodes;
+            throw nb::index_error("edge index outside the binary graph");
+        }
+        graph.add_edge(nodes[a], nodes[b],
+                       edge_weights.data()[i], edge_weights.data()[i]);
+    }
+
+    graph.maxflow();
+    std::int32_t* result = new std::int32_t[cost0.size()];
+    for (std::size_t i = 0; i < cost0.size(); ++i) {
+        result[i] = graph.what_segment(nodes[i], GraphType::SOURCE) ==
+                            GraphType::SOURCE
+                        ? 0
+                        : 1;
+    }
+    delete[] nodes;
+
+    nb::capsule owner(result, [](void* pointer) noexcept {
+        delete[] static_cast<std::int32_t*>(pointer);
+    });
+    return nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>(
+        result, {cost0.size()}, owner);
+}
+
+NB_MODULE(_native, module) {
+    module.def("alpha_expansion", &alpha_expansion,
+               nb::arg("unary"), nb::arg("pairwise"),
+               nb::arg("neighbors"), nb::arg("iterations") = -1);
+    module.def("binary_cut", &binary_cut,
+               nb::arg("cost0"), nb::arg("cost1"),
+               nb::arg("edges"), nb::arg("edge_weights"));
+}
