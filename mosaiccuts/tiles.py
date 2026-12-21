@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import functools
 
 import numpy as np
 try:
@@ -92,3 +93,61 @@ if njit is not None:
                     xs[index] = x
                     index += 1
         return ys, xs
+
+
+class TileOverlapTable:
+    """Precomputed lookup table for O(1) tile overlap checking (§6.2.1)."""
+
+    def __init__(self, tile_size: int, orientations: int = 32) -> None:
+        self.tile_size = tile_size
+        self.orientations = orientations
+        self.threshold = np.sqrt(2.0) * tile_size
+        self.max_dist = int(np.floor(self.threshold))
+        span = 2 * self.max_dist + 1
+        self._table = np.full(
+            (orientations, orientations, span, span), -1, dtype=np.int8
+        )
+
+        pad = tile_size + 2
+        canvas = 2 * pad + 1
+        center = pad
+        angles = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
+        self._pixel_offsets = []
+        for angle in angles:
+            py, px = tile_pixels(
+                canvas, canvas, center, center, tile_size, float(angle)
+            )
+            self._pixel_offsets.append(set(zip(py - center, px - center)))
+
+    def overlaps(self, dx: int, dy: int, label_a: int, label_b: int) -> bool:
+        """Return True if tile B at (x+dx, y+dy) overlaps tile A at (x, y)."""
+        if abs(dx) > self.max_dist or abs(dy) > self.max_dist:
+            return False
+        if dx * dx + dy * dy > self.threshold * self.threshold:
+            return False
+
+        val = self._table[
+            label_a, label_b, dy + self.max_dist, dx + self.max_dist
+        ]
+        if val != -1:
+            return bool(val)
+
+        s1 = self._pixel_offsets[label_a]
+        s2 = self._pixel_offsets[label_b]
+        is_overlap = any((y + dy, x + dx) in s1 for y, x in s2)
+
+        self._table[
+            label_a, label_b, dy + self.max_dist, dx + self.max_dist
+        ] = 1 if is_overlap else 0
+        self._table[
+            label_b, label_a, -dy + self.max_dist, -dx + self.max_dist
+        ] = 1 if is_overlap else 0
+        return is_overlap
+
+
+@functools.lru_cache(maxsize=16)
+def get_tile_overlap_table(
+    tile_size: int, orientations: int = 32
+) -> TileOverlapTable:
+    """Retrieve or construct a cached TileOverlapTable."""
+    return TileOverlapTable(tile_size, orientations)

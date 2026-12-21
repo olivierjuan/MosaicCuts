@@ -55,3 +55,20 @@ def test_uniform_first_layer_has_dense_tiling():
     coverage = float(layers[0].occupied[4:-4, 4:-4].sum())
     interior = float(layers[0].occupied[4:-4, 4:-4].size)
     assert coverage / interior >= 0.9
+
+
+def test_candidate_layers_with_uniform_seed_from_all_pixels():
+    field = np.zeros((24, 24), dtype=np.int32)
+    layers = generate_mosaic_layers(
+        24,
+        24,
+        field,
+        tile_size=6,
+        orientations=8,
+        seed=12,
+        max_layers=4,
+        seed_from_uncovered=False,
+    )
+    assert len(layers) == 4
+    for layer in layers:
+        assert validate_no_overlap(layer, 6, orientations=8)

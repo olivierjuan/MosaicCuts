@@ -24,6 +24,7 @@ class MosaicCutsConfig:
     gif_duration: int = 100
     max_iterations: int | None = None
     gap_weight: float = 1.0
+    max_layers: int | None = None
 
 
 def main() -> None:
@@ -38,6 +39,7 @@ def main() -> None:
         seed=config.seed,
         max_iterations=config.max_iterations,
         gap_weight=config.gap_weight,
+        max_layers=config.max_layers,
     )
     console = Console()
 

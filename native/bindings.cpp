@@ -28,6 +28,41 @@ void validate_cost_scale(
             "Data or smooth cost exceeds GCO int32 energy range");
     }
 }
+
+void setup_metric_smooth_costs(
+    GCoptimizationGeneralGraph& gc,
+    nb::ndarray<const float, nb::ndim<2>, nb::c_contig> pairwise,
+    double cost_scale) {
+    const std::size_t num_labels = pairwise.shape(0);
+    std::vector<int> smooth(num_labels * num_labels);
+    for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
+        for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
+            smooth[l1 * num_labels + l2] = static_cast<int>(
+                std::llround(pairwise.data()[l1 * num_labels + l2] * cost_scale));
+        }
+    }
+    // Floyd-Warshall metric closure prevents integer rounding noise from
+    // violating the triangle inequality V(a, b) <= V(a, c) + V(c, b).
+    for (std::size_t k = 0; k < num_labels; ++k) {
+        for (std::size_t i = 0; i < num_labels; ++i) {
+            for (std::size_t j = 0; j < num_labels; ++j) {
+                if (smooth[i * num_labels + j] >
+                    smooth[i * num_labels + k] + smooth[k * num_labels + j]) {
+                    smooth[i * num_labels + j] =
+                        smooth[i * num_labels + k] + smooth[k * num_labels + j];
+                }
+            }
+        }
+    }
+    for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
+        for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
+            gc.setSmoothCost(
+                static_cast<int>(l1),
+                static_cast<int>(l2),
+                smooth[l1 * num_labels + l2]);
+        }
+    }
+}
 }
 
 nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>
@@ -60,15 +95,7 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
         }
         gc.setDataCost(reinterpret_cast<int*>(data.data()));
 
-        for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
-            for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
-                gc.setSmoothCost(
-                    static_cast<int>(l1),
-                    static_cast<int>(l2),
-                    static_cast<int>(std::llround(
-                        pairwise.data()[l1 * num_labels + l2] * cost_scale)));
-            }
-        }
+        setup_metric_smooth_costs(gc, pairwise, cost_scale);
 
         for (std::size_t i = 0; i < neighbors.shape(0); ++i) {
             const int site0 = neighbors(i, 0);
@@ -133,15 +160,7 @@ alpha_expansion_callback(
         }
         gc.setDataCost(reinterpret_cast<int*>(data.data()));
 
-        for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
-            for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
-                gc.setSmoothCost(
-                    static_cast<int>(l1),
-                    static_cast<int>(l2),
-                    static_cast<int>(std::llround(
-                        pairwise.data()[l1 * num_labels + l2] * cost_scale)));
-            }
-        }
+        setup_metric_smooth_costs(gc, pairwise, cost_scale);
 
         for (std::size_t i = 0; i < neighbors.shape(0); ++i) {
             const int site0 = neighbors(i, 0);
@@ -220,15 +239,7 @@ alpha_expansion_capture(
         }
         gc.setDataCost(reinterpret_cast<int*>(data.data()));
 
-        for (std::size_t l1 = 0; l1 < num_labels; ++l1) {
-            for (std::size_t l2 = 0; l2 < num_labels; ++l2) {
-                gc.setSmoothCost(
-                    static_cast<int>(l1),
-                    static_cast<int>(l2),
-                    static_cast<int>(std::llround(
-                        pairwise.data()[l1 * num_labels + l2] * cost_scale)));
-            }
-        }
+        setup_metric_smooth_costs(gc, pairwise, cost_scale);
 
         for (std::size_t i = 0; i < neighbors.shape(0); ++i) {
             const int site0 = neighbors(i, 0);

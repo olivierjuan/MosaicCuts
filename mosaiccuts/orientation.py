@@ -16,6 +16,10 @@ def _oriented_region_mean(
     u1: float,
     v0: float,
     v1: float,
+    strict_u0: bool = False,
+    strict_u1: bool = False,
+    strict_v0: bool = False,
+    strict_v1: bool = False,
 ) -> np.ndarray:
     height, width = image.shape[:2]
     radius = int(np.ceil(max(abs(u0), abs(u1), abs(v0), abs(v1)))) + 2
@@ -32,7 +36,11 @@ def _oriented_region_mean(
     sin = float(np.sin(angle))
     u = dx * cos + dy * sin
     v = dy * cos - dx * sin
-    mask = (u >= u0) & (u <= u1) & (v >= v0) & (v <= v1)
+    u_cond = (u > u0) if strict_u0 else (u >= u0)
+    u_cond &= (u < u1) if strict_u1 else (u <= u1)
+    v_cond = (v > v0) if strict_v0 else (v >= v0)
+    v_cond &= (v < v1) if strict_v1 else (v <= v1)
+    mask = u_cond & v_cond
     if not np.any(mask):
         return np.zeros(3, dtype=np.float64)
     return image[y_start:y_stop, x_start:x_stop][mask].mean(axis=0)
@@ -48,23 +56,39 @@ def edge_alignment_score(
     half = tile_size / 2.0
     thickness = tile_size / 2.0
     regions = (
-        ((0.0, half, -half, half), (half, half + thickness, -half, half)),
-        ((-half, 0.0, -half, half), (-half - thickness, -half, -half, half)),
-        ((-half, half, 0.0, half), (-half, half, half, half + thickness)),
-        ((-half, half, -half, 0.0), (-half, half, -half - thickness, -half)),
+        (
+            (0.0, half, -half, half),
+            (half, half + thickness, -half, half),
+            (True, False, False, False),
+        ),
+        (
+            (-half, 0.0, -half, half),
+            (-half - thickness, -half, -half, half),
+            (False, True, False, False),
+        ),
+        (
+            (-half, half, 0.0, half),
+            (-half, half, half, half + thickness),
+            (False, False, True, False),
+        ),
+        (
+            (-half, half, -half, 0.0),
+            (-half, half, -half - thickness, -half),
+            (False, False, False, True),
+        ),
     )
     contrasts = []
-    for inner, outer in regions:
+    for inner, outer, strict in regions:
         inner_mean = _oriented_region_mean(
             image, center_x, center_y, angle, *inner
         ) / 255.0
         outer_mean = _oriented_region_mean(
-            image, center_x, center_y, angle, *outer
+            image, center_x, center_y, angle, *outer, *strict
         ) / 255.0
         contrasts.append(float(np.linalg.norm(inner_mean - outer_mean)))
     if not contrasts:
         return 0.0
-    contrast = max(contrasts) / np.sqrt(3.0)
+    contrast = max(contrasts)
     return contrast * (tile_size * tile_size / 2.0)
 
 
@@ -129,12 +153,36 @@ if njit is not None:
                                     inner_sum[0] += image[py, px, 0]
                                     inner_sum[1] += image[py, px, 1]
                                     inner_sum[2] += image[py, px, 2]
-                                if (
-                                    u >= outer_u0[side]
-                                    and u <= outer_u1[side]
-                                    and v >= outer_v0[side]
-                                    and v <= outer_v1[side]
-                                ):
+                                outer_valid = False
+                                if side == 0:
+                                    outer_valid = (
+                                        u > outer_u0[0]
+                                        and u <= outer_u1[0]
+                                        and v >= outer_v0[0]
+                                        and v <= outer_v1[0]
+                                    )
+                                elif side == 1:
+                                    outer_valid = (
+                                        u >= outer_u0[1]
+                                        and u < outer_u1[1]
+                                        and v >= outer_v0[1]
+                                        and v <= outer_v1[1]
+                                    )
+                                elif side == 2:
+                                    outer_valid = (
+                                        u >= outer_u0[2]
+                                        and u <= outer_u1[2]
+                                        and v > outer_v0[2]
+                                        and v <= outer_v1[2]
+                                    )
+                                else:
+                                    outer_valid = (
+                                        u >= outer_u0[3]
+                                        and u <= outer_u1[3]
+                                        and v >= outer_v0[3]
+                                        and v < outer_v1[3]
+                                    )
+                                if outer_valid:
                                     outer_count += 1
                                     outer_sum[0] += image[py, px, 0]
                                     outer_sum[1] += image[py, px, 1]
@@ -249,10 +297,39 @@ def compute_data_costs(
     orientations: int,
     alignment_weight: float,
     avoidance_weight: float,
+    method: str = "numba" if njit is not None else "sat",
 ) -> np.ndarray:
+    """Compute the data cost volume D_p(phi_p) for all pixels and orientations.
+
+    Notes on Paper Alignment (§5.1, Eq. 6 & 7):
+    - Intensity scaling [0, 1]: The paper specifies weights we = -50, wv = 20,
+      ws = 20. When raw [0, 255] values are summed over a tile, data costs reach
+      10^5 - 10^6, overwhelming pairwise smoothness (max ws * pi/4 ≈ 15.7).
+      Computing data costs with intensities scaled to [0, 1] (and corresponding
+      unit Sobel gradient) scales D_p proportionally to tSize^2, preserving
+      exact balance with pairwise smoothness.
+    - Mean × Nominal Area: Unnormalized pixel summations in rotated boxes suffer
+      from rasterization discretization artifacts (unequal pixel counts between
+      R_i and B_i causing spurious contrast on flat fields, and truncated counts
+      at boundaries). Multiplying region means by nominal continuous area
+      (tSize^2 / 2 for R_i/B_i and tSize^2 for tile avoidance) evaluates the
+      continuous integral of Equations (6) and (7) without discretization bias.
+    """
+    if method == "sat":
+        from .rotated_integrals import compute_data_costs_sat
+
+        return compute_data_costs_sat(
+            image,
+            gradient,
+            tile_size,
+            orientations,
+            alignment_weight,
+            avoidance_weight,
+        )
+
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
-    if njit is not None:
+    if njit is not None and method == "numba":
         return _compute_exact_costs_numba(
             image,
             gradient,

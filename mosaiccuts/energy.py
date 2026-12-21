@@ -2,25 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .tiles import tile_pixels
-
-
-def _tile_mask(
-    tile,
-    height: int,
-    width: int,
-    tile_size: int,
-    orientations: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    angle = np.pi / 2.0 * tile.orientation / orientations
-    return tile_pixels(
-        height,
-        width,
-        tile.center_x,
-        tile.center_y,
-        tile_size,
-        angle,
-    )
+from .tiles import get_tile_overlap_table
 
 
 def _modular_angle_distance(
@@ -45,28 +27,12 @@ def mosaic_energy(
     if not tiles:
         return 0.0
 
-    height, width = data_costs.shape[:2]
-    masks: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray]] = {}
-    pixel_sets: dict[tuple[int, int, int], set[int]] = {}
+    overlap_table = get_tile_overlap_table(tile_size, orientations)
     threshold = np.sqrt(2.0) * tile_size
 
-    for tile in tiles:
-        key = (tile.center_x, tile.center_y, tile.orientation)
-        py, px = _tile_mask(
-            tile,
-            height,
-            width,
-            tile_size,
-            orientations,
-        )
-        masks[key] = (py, px)
-        pixel_sets[key] = {
-            int(y) * width + int(x)
-            for y, x in zip(py, px)
-        }
+    keys = [(tile.center_x, tile.center_y, tile.orientation) for tile in tiles]
 
     energy = 0.0
-    keys = list(masks)
     for key in keys:
         x, y, label = key
         data = data_costs[y, x, label]
@@ -76,10 +42,11 @@ def mosaic_energy(
         x_a, y_a, label_a = key_a
         for key_b in keys[i + 1 :]:
             x_b, y_b, label_b = key_b
-            distance = np.hypot(x_a - x_b, y_a - y_b)
-            if distance > threshold:
+            dx = x_b - x_a
+            dy = y_b - y_a
+            if dx * dx + dy * dy > threshold * threshold:
                 continue
-            if pixel_sets[key_a].intersection(pixel_sets[key_b]):
+            if overlap_table.overlaps(dx, dy, label_a, label_b):
                 return float("inf")
             energy += (
                 smoothness_weight

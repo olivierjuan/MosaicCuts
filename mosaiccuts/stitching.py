@@ -4,7 +4,7 @@ import numpy as np
 
 from . import _native
 from .layers import MosaicLayer
-from .tiles import Tile, tile_pixels
+from .tiles import Tile, get_tile_overlap_table, tile_pixels
 
 
 OVERLAP_PENALTY = 1e12
@@ -57,24 +57,6 @@ def stitch_mosaic_layers(
         for index, key in enumerate(list(pc) + list(pi))
     }
 
-    masks = {
-        key: tile_mask(
-            tile,
-            height,
-            width,
-            tile_size,
-            orientations,
-        )
-        for key, tile in {**pc, **pi}.items()
-    }
-    pixel_sets = {
-        key: {
-            int(y) * width + int(x)
-            for y, x in zip(*masks[key])
-        }
-        for key in masks
-    }
-
     cost0 = np.empty(len(keys), dtype=np.float64)
     cost1 = np.empty(len(keys), dtype=np.float64)
     for key, tile in pc.items():
@@ -88,7 +70,13 @@ def stitch_mosaic_layers(
         cost0[index] = data
         cost1[index] = gap_weight
 
+    overlap_table = get_tile_overlap_table(tile_size, orientations)
     threshold = np.sqrt(2.0) * tile_size
+    # Hard constraint for V_pq = \infty (Eq. 8 & 16): capacity must exceed
+    # the sum of all finite terminal and edge costs to guarantee non-overlap.
+    total_terminal_cost = float(np.sum(np.abs(cost0)) + np.sum(np.abs(cost1)))
+    infinite_capacity = max(OVERLAP_PENALTY, total_terminal_cost * 2.0 + 1.0)
+
     edges: list[tuple[int, int]] = []
     weights: list[float] = []
     reverse_weights: list[float] = []
@@ -97,18 +85,16 @@ def stitch_mosaic_layers(
         pc_tile = pc[pc_key]
         for pi_key in pi_keys:
             pi_tile = pi[pi_key]
-            distance = np.hypot(
-                pc_tile.center_x - pi_tile.center_x,
-                pc_tile.center_y - pi_tile.center_y,
-            )
-            if distance > threshold:
+            dx = pi_tile.center_x - pc_tile.center_x
+            dy = pi_tile.center_y - pc_tile.center_y
+            if dx * dx + dy * dy > threshold * threshold:
                 continue
 
-            overlap = bool(
-                pixel_sets[pc_key].intersection(pixel_sets[pi_key])
+            overlap = overlap_table.overlaps(
+                dx, dy, pc_tile.orientation, pi_tile.orientation
             )
             if overlap:
-                weight = OVERLAP_PENALTY
+                weight = infinite_capacity
             else:
                 direct = abs(
                     np.pi / 2.0 * pc_tile.orientation / orientations
@@ -148,7 +134,9 @@ def stitch_mosaic_layers(
     for key, tile in pc.items():
         if labels[nodes[key]] != 1:
             continue
-        py, px = masks[key]
+        py, px = tile_mask(
+            tile, height, width, tile_size, orientations
+        )
         if np.any(occupied[py, px]):
             raise AssertionError("stitching produced overlapping current tiles")
         occupied[py, px] = True
@@ -156,7 +144,9 @@ def stitch_mosaic_layers(
     for key, tile in pi.items():
         if labels[nodes[key]] != 0:
             continue
-        py, px = masks[key]
+        py, px = tile_mask(
+            tile, height, width, tile_size, orientations
+        )
         if np.any(occupied[py, px]):
             raise AssertionError("stitching produced overlapping tiles")
         occupied[py, px] = True

@@ -244,3 +244,30 @@ def test_render_computes_data_costs_once(monkeypatch):
     engine.render(image)
 
     assert len(calls) == 1
+
+
+def test_pipeline_respects_max_layers(monkeypatch):
+    import mosaiccuts.pipeline as pipeline_module
+
+    captured_layers = []
+    real_gen = pipeline_module.generate_mosaic_layers
+
+    def spy_gen(*args, **kwargs):
+        res = real_gen(*args, **kwargs)
+        captured_layers.append(res)
+        return res
+
+    monkeypatch.setattr(pipeline_module, "generate_mosaic_layers", spy_gen)
+
+    image = np.zeros((24, 24, 3), dtype=np.uint8)
+    engine = MosaicCuts(
+        tile_size=6,
+        orientations=8,
+        seed=3,
+        iterations=1,
+        max_layers=3,
+    )
+    engine.render(image)
+
+    assert len(captured_layers) == 1
+    assert len(captured_layers[0]) == 3

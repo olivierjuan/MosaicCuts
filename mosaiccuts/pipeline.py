@@ -73,6 +73,7 @@ class MosaicCuts:
         max_iterations: int | None = None,
         grout_colour: tuple[int, int, int] = (40, 40, 40),
         gap_weight: float = 1.0,
+        max_layers: int | None = None,
     ) -> None:
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
@@ -88,6 +89,7 @@ class MosaicCuts:
         self.max_iterations = max_iterations
         self.grout_colour = grout_colour
         self.gap_weight = gap_weight
+        self.max_layers = max_layers
 
     def render(
         self,
@@ -265,6 +267,7 @@ class MosaicCuts:
             self.tile_size,
             self.orientations,
             seed=self.seed,
+            max_layers=self.max_layers,
         )
 
         if not layers:
@@ -324,7 +327,6 @@ class MosaicCuts:
 
         output = np.empty_like(image)
         output[:] = np.asarray(self.grout_colour, dtype=np.float32)
-        occupied = np.zeros((height, width), dtype=bool)
         selected: list[Tile] = []
         for tile in current.tiles:
             angle = np.pi / 2.0 * tile.orientation / self.orientations
@@ -336,18 +338,16 @@ class MosaicCuts:
                 self.tile_size,
                 angle,
             )
-            if py.size == 0 or np.any(occupied[py, px]):
+            if py.size == 0:
                 continue
 
             pixels = image[py, px]
             colour = tuple(float(value) for value in pixels.mean(axis=0))
             output[py, px] = np.asarray(colour)
-            occupied[py, px] = True
-            label = int(round(angle * self.orientations / (np.pi / 2.0))) % self.orientations
             selected.append(Tile(
                 tile.center_x,
                 tile.center_y,
-                label,
+                tile.orientation,
                 colour,
             ))
 

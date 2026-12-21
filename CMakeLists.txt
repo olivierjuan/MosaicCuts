@@ -16,6 +16,8 @@ add_library(maxflow STATIC
 )
 target_include_directories(maxflow PUBLIC native/vendor/maxflow/include)
 
+set_target_properties(gco maxflow PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 nanobind_add_module(_native
     native/bindings.cpp
 )

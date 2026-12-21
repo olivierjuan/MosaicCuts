@@ -1,6 +1,6 @@
 import numpy as np
 
-from mosaiccuts.tiles import tile_pixels
+from mosaiccuts.tiles import get_tile_overlap_table, tile_pixels
 from mosaiccuts.orientation import (
     edge_alignment_score,
     _oriented_region_mean,
@@ -62,6 +62,24 @@ def test_oriented_region_mean_on_vertical_half_image():
 
     assert inner.mean() > 0.0
     assert outer.mean() == 255.0
+
+
+def test_oriented_regions_do_not_overlap_on_seam():
+    tile_size = 8
+    half = tile_size / 2.0
+    thickness = tile_size / 2.0
+
+    ys = np.arange(20)
+    xs = np.arange(20)
+    dy = ys[:, None] - 10
+    dx = xs[None, :] - 10
+    u = dx
+    v = dy
+
+    # Side 0: inner [0, half], outer (half, half + thickness]
+    inner_mask = (u >= 0.0) & (u <= half) & (v >= -half) & (v <= half)
+    outer_mask = (u > half) & (u <= half + thickness) & (v >= -half) & (v <= half)
+    assert not np.any(inner_mask & outer_mask)
 
 
 def test_oriented_region_mean_is_translation_invariant():
@@ -260,3 +278,74 @@ def test_d_gradient_is_normalized_tile_mean():
                     count += 1
         expected = 20.0 * (sum_gradient / count) * (8 * 8)
         assert cost == expected
+
+
+def test_edge_alignment_score_matches_numba():
+    import mosaiccuts.orientation as orientation
+
+    if orientation.njit is None:
+        return
+
+    size = 24
+    image = np.zeros((size, size, 3), dtype=np.uint8)
+    image[:, size // 2 :, :] = 255
+    gradient = np.zeros((size, size), dtype=np.float32)
+    labels = np.array([0.0, np.pi / 8.0, np.pi / 4.0, np.pi / 2.0])
+    tile_size = 8
+
+    numba_costs = orientation._compute_exact_costs_numba(
+        image,
+        gradient,
+        labels,
+        tile_size,
+        alignment_weight=1.0,
+        avoidance_weight=0.0,
+    )
+
+    cx, cy = size // 2, size // 2
+    for label_idx, angle in enumerate(labels):
+        python_score = orientation.edge_alignment_score(
+            image,
+            center_x=cx,
+            center_y=cy,
+            angle=float(angle),
+            tile_size=tile_size,
+        )
+        numba_score = float(numba_costs[cy, cx, label_idx])
+        np.testing.assert_allclose(python_score, numba_score, rtol=1e-5)
+
+
+def test_tile_overlap_table_matches_raster_intersection():
+    tile_size = 8
+    orientations = 8
+    table = get_tile_overlap_table(tile_size, orientations)
+
+    # Verify self-overlap
+    for label in range(orientations):
+        assert table.overlaps(0, 0, label, label) is True
+
+    # Verify far-away non-overlap
+    assert table.overlaps(20, 20, 0, 0) is False
+
+    # Check across various dx, dy, and labels against explicit rasterization
+    angles = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
+    canvas = 48
+    center = 24
+    for l1 in (0, 2, 5):
+        py1, px1 = tile_pixels(canvas, canvas, center, center, tile_size, float(angles[l1]))
+        s1 = set(zip(py1, px1))
+        for l2 in (0, 3, 7):
+            for dy in range(-10, 11, 2):
+                for dx in range(-10, 11, 2):
+                    py2, px2 = tile_pixels(
+                        canvas, canvas, center + dx, center + dy, tile_size, float(angles[l2])
+                    )
+                    s2 = set(zip(py2, px2))
+                    expected = bool(s1.intersection(s2))
+                    actual = table.overlaps(dx, dy, l1, l2)
+                    assert actual == expected, (
+                        f"Mismatch for dx={dx}, dy={dy}, l1={l1}, l2={l2}: "
+                        f"table={actual}, expected={expected}"
+                    )
+                    # Test symmetry
+                    assert table.overlaps(-dx, -dy, l2, l1) == actual
