@@ -15,6 +15,7 @@ from .orientation import build_orientation_field, compute_data_costs
 from .tiles import Tile, tile_pixels
 from .stitching import stitch_mosaic_layers
 from .visibility import optimize_visibility
+from .energy import mosaic_energy
 
 
 def field_to_rgb(field: np.ndarray, orientations: int) -> np.ndarray:
@@ -72,6 +73,7 @@ class MosaicCuts:
         iterations: int = 5,
         seed: int | None = None,
         packing_method: Literal["layers", "direct"] = "layers",
+        max_iterations: int | None = None,
     ) -> None:
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
@@ -85,6 +87,7 @@ class MosaicCuts:
         self.iterations = iterations
         self.seed = seed
         self.packing_method = packing_method
+        self.max_iterations = max_iterations
 
     def render(
         self,
@@ -301,22 +304,53 @@ class MosaicCuts:
         if not layers:
             return image.copy(), ()
 
-        current = layers[0]
         rng = np.random.default_rng(self.seed)
-        incoming_layers = list(layers[1:])
-        rng.shuffle(incoming_layers)
-        for incoming in incoming_layers:
-            current = stitch_mosaic_layers(
-                current,
-                incoming,
-                height,
-                width,
-                self.tile_size,
-                self.orientations,
-                data_costs,
-                gap_weight=1.0,
-                smoothness_weight=self.smoothness_weight,
-            )
+        current = layers[int(rng.integers(len(layers)))]
+        remaining_layers = list(layers)
+        max_iterations = (
+            self.max_iterations
+            if self.max_iterations is not None
+            else 10 * len(layers)
+        )
+
+        iterations = 0
+        while iterations < max_iterations:
+            rng.shuffle(remaining_layers)
+            improved = False
+            for incoming in remaining_layers:
+                candidate = stitch_mosaic_layers(
+                    current,
+                    incoming,
+                    height,
+                    width,
+                    self.tile_size,
+                    self.orientations,
+                    data_costs,
+                    gap_weight=1.0,
+                    smoothness_weight=self.smoothness_weight,
+                )
+                candidate_energy = mosaic_energy(
+                    candidate.tiles,
+                    data_costs,
+                    self.tile_size,
+                    self.orientations,
+                    self.smoothness_weight,
+                    gap_weight=1.0,
+                )
+                current_energy = mosaic_energy(
+                    current.tiles,
+                    data_costs,
+                    self.tile_size,
+                    self.orientations,
+                    self.smoothness_weight,
+                    gap_weight=1.0,
+                )
+                if candidate_energy < current_energy:
+                    current = candidate
+                    improved = True
+            iterations += 1
+            if not improved:
+                break
 
         output = image.copy()
         occupied = np.zeros((height, width), dtype=bool)

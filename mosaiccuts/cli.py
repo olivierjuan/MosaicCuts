@@ -24,6 +24,7 @@ class MosaicCutsConfig:
     packing_method: Literal["layers", "direct"] = "layers"
     gif: Path | None = None
     gif_duration: int = 100
+    max_iterations: int | None = None
 
 
 def main() -> None:
@@ -37,6 +38,7 @@ def main() -> None:
         iterations=config.iterations,
         seed=config.seed,
         packing_method=config.packing_method,
+        max_iterations=config.max_iterations,
     )
     console = Console()
 
