@@ -11,7 +11,7 @@ from rich.table import Table
 
 from .image import load_rgb, normalized_gradient
 from .layers import generate_mosaic_layers, MosaicLayer
-from .orientation import build_orientation_field
+from .orientation import build_orientation_field, compute_data_costs
 from .tiles import Tile, tile_pixels
 from .stitching import stitch_mosaic_layers
 from .visibility import optimize_visibility
@@ -280,6 +280,14 @@ class MosaicCuts:
     ) -> tuple[np.ndarray, tuple[Tile, ...]]:
         height, width = image.shape[:2]
         gradient = normalized_gradient(image)
+        data_costs = compute_data_costs(
+            image,
+            gradient,
+            self.tile_size,
+            self.orientations,
+            self.alignment_weight,
+            self.avoidance_weight,
+        )
         layers = generate_mosaic_layers(
             height,
             width,
@@ -305,7 +313,9 @@ class MosaicCuts:
                 width,
                 self.tile_size,
                 self.orientations,
-                gradient,
+                data_costs,
+                gap_weight=1.0,
+                smoothness_weight=self.smoothness_weight,
             )
 
         output = image.copy()

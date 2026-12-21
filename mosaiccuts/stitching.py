@@ -7,6 +7,9 @@ from .layers import MosaicLayer
 from .tiles import Tile, tile_pixels
 
 
+OVERLAP_PENALTY = 1e12
+
+
 def tile_mask(
     tile: Tile,
     height: int,
@@ -32,89 +35,131 @@ def stitch_mosaic_layers(
     width: int,
     tile_size: int,
     orientations: int,
-    gradient: np.ndarray,
-    edge_weight: float = 0.015,
+    data_costs: np.ndarray,
+    gap_weight: float = 1.0,
+    smoothness_weight: float = 20.0,
 ) -> MosaicLayer:
-    tiles = list(current.tiles) + list(incoming.tiles)
-    unique: dict[tuple[int, int, int], Tile] = {}
-    masks: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+    pc: dict[tuple[int, int, int], Tile] = {}
+    for tile in current.tiles:
+        pc[(tile.center_x, tile.center_y, tile.orientation)] = tile
 
-    for tile in tiles:
+    pi: dict[tuple[int, int, int], Tile] = {}
+    for tile in incoming.tiles:
         key = (tile.center_x, tile.center_y, tile.orientation)
-        if key in unique:
-            continue
-        unique[key] = tile
-        masks[key] = tile_mask(
+        if key not in pc:
+            pi[key] = tile
+
+    keys = list(pc.values()) + list(pi.values())
+    pc_keys = set(pc)
+    pi_keys = set(pi)
+    nodes: dict[tuple[int, int, int], int] = {
+        key: index
+        for index, key in enumerate(list(pc) + list(pi))
+    }
+
+    masks = {
+        key: tile_mask(
             tile,
             height,
             width,
             tile_size,
             orientations,
         )
+        for key, tile in {**pc, **pi}.items()
+    }
+    pixel_sets = {
+        key: {
+            int(y) * width + int(x)
+            for y, x in zip(*masks[key])
+        }
+        for key in masks
+    }
 
-    keys = list(unique)
-    cost_keep = np.zeros(len(keys), dtype=np.float64)
-    cost_remove = np.empty(len(keys), dtype=np.float64)
+    cost0 = np.empty(len(keys), dtype=np.float64)
+    cost1 = np.empty(len(keys), dtype=np.float64)
+    for key, tile in pc.items():
+        index = nodes[key]
+        data = float(data_costs[tile.center_y, tile.center_x, tile.orientation])
+        cost0[index] = gap_weight
+        cost1[index] = data
+    for key, tile in pi.items():
+        index = nodes[key]
+        data = float(data_costs[tile.center_y, tile.center_x, tile.orientation])
+        cost0[index] = data
+        cost1[index] = gap_weight
 
-    for i, key in enumerate(keys):
-        py, px = masks[key]
-        exclusive = int(py.size)
-        gradient_sum = float(gradient[py, px].sum()) if py.size else 0.0
-        cost_keep[i] = 0.0
-        cost_remove[i] = exclusive + edge_weight * gradient_sum
-
+    threshold = np.sqrt(2.0) * tile_size
     edges: list[tuple[int, int]] = []
     weights: list[float] = []
-    pixel_sets: list[set[int]] = []
-    bounds: list[tuple[int, int, int, int]] = []
-    for key in keys:
-        py, px = masks[key]
-        pixel_sets.append(set(
-            (int(y) * width + int(x))
-            for y, x in zip(py, px)
-        ))
-        if py.size:
-            bounds.append((
-                int(py.min()),
-                int(py.max()),
-                int(px.min()),
-                int(px.max()),
-            ))
-        else:
-            bounds.append((0, -1, 0, -1))
+    reverse_weights: list[float] = []
 
-    for i in range(len(keys)):
-        for j in range(i + 1, len(keys)):
-            y0_i, y1_i, x0_i, x1_i = bounds[i]
-            y0_j, y1_j, x0_j, x1_j = bounds[j]
-            if y1_i < y0_j or y1_j < y0_i or x1_i < x0_j or x1_j < x0_i:
+    for pc_key in pc_keys:
+        pc_tile = pc[pc_key]
+        for pi_key in pi_keys:
+            pi_tile = pi[pi_key]
+            distance = np.hypot(
+                pc_tile.center_x - pi_tile.center_x,
+                pc_tile.center_y - pi_tile.center_y,
+            )
+            if distance > threshold:
                 continue
-            overlap = len(pixel_sets[i].intersection(pixel_sets[j]))
-            if overlap:
-                edges.append((i, j))
-                weights.append(float(overlap))
 
-    edge_array = np.asarray(edges, dtype=np.int32).reshape(-1, 2)
-    weight_array = np.asarray(weights, dtype=np.float64)
-    if edge_array.size:
+            overlap = bool(
+                pixel_sets[pc_key].intersection(pixel_sets[pi_key])
+            )
+            if overlap:
+                weight = OVERLAP_PENALTY
+            else:
+                direct = abs(
+                    np.pi / 2.0 * pc_tile.orientation / orientations
+                    - np.pi / 2.0 * pi_tile.orientation / orientations
+                )
+                weight = smoothness_weight * min(
+                    direct,
+                    np.pi / 2.0 - direct,
+                )
+
+            edges.append((nodes[pi_key], nodes[pc_key]))
+            weights.append(float(weight))
+            reverse_weights.append(0.0)
+
+    if edges:
+        edge_array = np.asarray(edges, dtype=np.int32).reshape(-1, 2)
+        weight_array = np.asarray(weights, dtype=np.float64)
+        reverse_array = np.asarray(reverse_weights, dtype=np.float64)
         labels = _native.binary_cut(
-            cost_keep,
-            cost_remove,
+            cost0,
+            cost1,
             edge_array,
             weight_array,
+            reverse_array,
         )
     else:
-        labels = np.zeros(len(keys), dtype=np.int32)
+        labels = _native.binary_cut(
+            cost0,
+            cost1,
+            np.empty((0, 2), dtype=np.int32),
+            np.empty((0,), dtype=np.float64),
+            np.empty((0,), dtype=np.float64),
+        )
 
     selected: list[Tile] = []
     occupied = np.zeros((height, width), dtype=bool)
-    for i, key in enumerate(keys):
-        if labels[i] == 1:
+    for key, tile in pc.items():
+        if labels[nodes[key]] != 1:
             continue
         py, px = masks[key]
         if np.any(occupied[py, px]):
-            continue
+            raise AssertionError("stitching produced overlapping current tiles")
         occupied[py, px] = True
-        selected.append(unique[key])
+        selected.append(tile)
+    for key, tile in pi.items():
+        if labels[nodes[key]] != 0:
+            continue
+        py, px = masks[key]
+        if np.any(occupied[py, px]):
+            raise AssertionError("stitching produced overlapping tiles")
+        occupied[py, px] = True
+        selected.append(tile)
 
     return MosaicLayer(tuple(selected), occupied)
