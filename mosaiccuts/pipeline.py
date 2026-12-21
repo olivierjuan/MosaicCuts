@@ -108,6 +108,14 @@ class MosaicCuts:
                     visible=True,
                 )
                 gradient = normalized_gradient(image)
+                data_costs = compute_data_costs(
+                    image,
+                    gradient,
+                    self.tile_size,
+                    self.orientations,
+                    self.alignment_weight,
+                    self.avoidance_weight,
+                )
                 progress_bar.advance(task)
                 def orientation_callback(
                     pass_index: int,
@@ -159,9 +167,10 @@ class MosaicCuts:
                         if capture_expansions
                         else None
                     ),
+                    data_costs=data_costs,
                 )
                 progress_bar.advance(task)
-                mosaic, tiles = self._pack(image, field)
+                mosaic, tiles = self._pack(image, field, data_costs)
                 progress_bar.advance(task)
                 coverage = sum(
                     len(tile_pixels(
@@ -177,6 +186,14 @@ class MosaicCuts:
                 progress_bar.advance(task)
         else:
             gradient = normalized_gradient(image)
+            data_costs = compute_data_costs(
+                image,
+                gradient,
+                self.tile_size,
+                self.orientations,
+                self.alignment_weight,
+                self.avoidance_weight,
+            )
             def capture_callback(
                 pass_index: int,
                 alpha: int,
@@ -204,8 +221,9 @@ class MosaicCuts:
                     if capture_expansions
                     else None
                 ),
+                data_costs=data_costs,
             )
-            mosaic, tiles = self._pack(image, field)
+            mosaic, tiles = self._pack(image, field, data_costs)
 
         result = MosaicResult(
             mosaic,
@@ -225,17 +243,19 @@ class MosaicCuts:
         self,
         image: np.ndarray,
         field: np.ndarray,
+        data_costs: np.ndarray | None = None,
     ) -> tuple[np.ndarray, tuple[Tile, ...]]:
         height, width = image.shape[:2]
-        gradient = normalized_gradient(image)
-        data_costs = compute_data_costs(
-            image,
-            gradient,
-            self.tile_size,
-            self.orientations,
-            self.alignment_weight,
-            self.avoidance_weight,
-        )
+        if data_costs is None:
+            gradient = normalized_gradient(image)
+            data_costs = compute_data_costs(
+                image,
+                gradient,
+                self.tile_size,
+                self.orientations,
+                self.alignment_weight,
+                self.avoidance_weight,
+            )
         layers = generate_mosaic_layers(
             height,
             width,

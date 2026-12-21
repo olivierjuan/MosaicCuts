@@ -175,3 +175,31 @@ def test_grout_colour_is_used_when_no_tiles_exist(monkeypatch):
         np.full((12, 12, 3), 40, dtype=np.float32),
     )
     assert tiles == ()
+
+
+def test_render_computes_data_costs_once(monkeypatch):
+    import mosaiccuts.pipeline as pipeline_module
+
+    calls = []
+    real_compute = pipeline_module.compute_data_costs
+
+    def counting_compute(*args, **kwargs):
+        calls.append(None)
+        return real_compute(*args, **kwargs)
+
+    monkeypatch.setattr(
+        pipeline_module,
+        "compute_data_costs",
+        counting_compute,
+    )
+
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    engine = MosaicCuts(
+        tile_size=6,
+        orientations=8,
+        seed=3,
+        iterations=1,
+    )
+    engine.render(image)
+
+    assert len(calls) == 1

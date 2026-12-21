@@ -301,29 +301,35 @@ def build_orientation_field(
     iterations: int = 5,
     callback=None,
     capture_callback=None,
+    data_costs: np.ndarray | None = None,
 ) -> np.ndarray:
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
     unary = np.empty((height, width, orientations), dtype=np.float32)
 
-    if njit is not None:
-        unary = _compute_exact_costs_numba(
-            image,
-            gradient,
-            labels,
-            tile_size,
-            alignment_weight,
-            avoidance_weight,
+    unary = (
+        data_costs
+        if data_costs is not None
+        else (
+            _compute_exact_costs_numba(
+                image,
+                gradient,
+                labels,
+                tile_size,
+                alignment_weight,
+                avoidance_weight,
+            )
+            if njit is not None
+            else compute_data_costs(
+                image,
+                gradient,
+                tile_size,
+                orientations,
+                alignment_weight,
+                avoidance_weight,
+            )
         )
-    else:
-        unary = compute_data_costs(
-            image,
-            gradient,
-            tile_size,
-            orientations,
-            alignment_weight,
-            avoidance_weight,
-        )
+    )
 
     pairwise = build_pairwise_costs(
         orientations,
