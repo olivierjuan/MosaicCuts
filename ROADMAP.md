@@ -598,6 +598,9 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] workflow CI macOS/Linux ;
 - [x] capture des solutions après chaque alpha-expansion ;
 - [x] export GIF des champs d’orientation successifs ;
+- [x] nettoyage du mode direct conforme à la revue ;
+- [x] coûts D_align/D_avoid remis aux sommes du papier sur intensités [0,1] ;
+- [ ] tables D_avoid rotatives validées à 5 % ;
 - [ ] résultats comparatifs exécutés sur les deux plateformes ;
 - [x] packaging local wheel/sdist ;
 - [ ] versionnage de distributions publiables.

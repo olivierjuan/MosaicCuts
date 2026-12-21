@@ -280,7 +280,6 @@ class MosaicCuts:
             else 10 * len(layers)
         )
 
-        iterations = 0
         stitching_attempts = 0
         while stitching_attempts < max_iterations:
             rng.shuffle(remaining_layers)
@@ -320,7 +319,6 @@ class MosaicCuts:
                     current = candidate
                     current_energy = candidate_energy
                     improved = True
-            iterations += 1
             if not improved:
                 break
 
