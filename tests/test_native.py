@@ -72,3 +72,38 @@ def test_alpha_expansion_capture_reports_label_frames():
     assert labels.shape == (4,)
     assert frames
     assert all(frame.shape == (4,) for _, _, _, _, frame in frames)
+
+
+def test_binary_cut_directed_edge_prefers_nonpreferred_configuration():
+    cut = _native.binary_cut(
+        np.array([0.0, 3.0]),
+        np.array([3.0, 0.0]),
+        np.array([[0, 1]], dtype=np.int32),
+        np.array([10.0]),
+        np.array([0.0]),
+    )
+
+    assert cut.tolist() == [0, 0]
+
+
+def test_binary_cut_directed_edge_reverses_orientation():
+    cut = _native.binary_cut(
+        np.array([0.0, 3.0]),
+        np.array([3.0, 0.0]),
+        np.array([[1, 0]], dtype=np.int32),
+        np.array([10.0]),
+        np.array([0.0]),
+    )
+
+    assert cut.tolist() == [0, 1]
+
+
+def test_binary_cut_handles_negative_unary_cost():
+    cut = _native.binary_cut(
+        np.array([-5.0]),
+        np.array([0.0]),
+        np.empty((0, 2), dtype=np.int32),
+        np.empty((0,), dtype=np.float64),
+    )
+
+    assert cut.tolist() == [0]

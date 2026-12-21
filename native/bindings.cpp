@@ -289,7 +289,8 @@ nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>, nb::c_contig>
 binary_cut(nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost0,
            nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost1,
            nb::ndarray<const std::int32_t, nb::ndim<2>, nb::c_contig> edges,
-           nb::ndarray<const double, nb::ndim<1>, nb::c_contig> edge_weights) {
+           nb::ndarray<const double, nb::ndim<1>, nb::c_contig> edge_weights,
+           nb::object reverse_weights_object = nb::none()) {
     if (cost0.size() != cost1.size()) {
         throw nb::value_error("cost0 and cost1 must have the same length");
     }
@@ -298,6 +299,17 @@ binary_cut(nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost0,
     }
     if (edges.shape(0) != edge_weights.size()) {
         throw nb::value_error("edge_weights must have one value per edge");
+    }
+    nb::ndarray<const double, nb::ndim<1>, nb::c_contig> reverse_weights;
+    if (!reverse_weights_object.is_none()) {
+        reverse_weights = nb::cast<nb::ndarray<
+            const double,
+            nb::ndim<1>,
+            nb::c_contig>>(reverse_weights_object);
+        if (reverse_weights.size() != edge_weights.size()) {
+            throw nb::value_error(
+                "reverse_weights must have one value per edge");
+        }
     }
 
     using GraphType = maxflowLib::Graph<double, double, double>;
@@ -317,8 +329,11 @@ binary_cut(nb::ndarray<const double, nb::ndim<1>, nb::c_contig> cost0,
             delete[] nodes;
             throw nb::index_error("edge index outside the binary graph");
         }
+        const double reverse = reverse_weights_object.is_none()
+                                   ? edge_weights.data()[i]
+                                   : reverse_weights.data()[i];
         graph.add_edge(nodes[a], nodes[b],
-                       edge_weights.data()[i], edge_weights.data()[i]);
+                       edge_weights.data()[i], reverse);
     }
 
     graph.maxflow();
@@ -352,5 +367,6 @@ NB_MODULE(_native, module) {
                nb::arg("callback"));
     module.def("binary_cut", &binary_cut,
                nb::arg("cost0"), nb::arg("cost1"),
-               nb::arg("edges"), nb::arg("edge_weights"));
+               nb::arg("edges"), nb::arg("edge_weights"),
+               nb::arg("reverse_weights") = nb::none());
 }
