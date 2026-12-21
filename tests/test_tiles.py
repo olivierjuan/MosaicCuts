@@ -200,7 +200,7 @@ def test_orientation_neighbors_follow_paper_distance():
         assert distance <= threshold
 
 
-def test_d_gradient_is_raw_gradient_sum_not_normalized():
+def test_d_gradient_is_normalized_tile_mean():
     import mosaiccuts.orientation as orientation
 
     image = np.full((20, 20, 3), 127, dtype=np.uint8)
@@ -222,6 +222,7 @@ def test_d_gradient_is_raw_gradient_sum_not_normalized():
         cos = float(np.cos(angle))
         sin = float(np.sin(angle))
         half = 4.0
+        sum_gradient = 0.0
         count = 0
         for y in range(20):
             dy = y - 10
@@ -230,6 +231,7 @@ def test_d_gradient_is_raw_gradient_sum_not_normalized():
                 u = dx * cos + dy * sin
                 v = dy * cos - dx * sin
                 if abs(u) <= half and abs(v) <= half:
+                    sum_gradient += 1.0
                     count += 1
-        expected = 20.0 * count
+        expected = 20.0 * sum_gradient / count
         assert cost == expected

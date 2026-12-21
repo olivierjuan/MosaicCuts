@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
 
-from .image import load_rgb, sobel_magnitude
+from .image import load_rgb, normalized_gradient
 from .layers import generate_mosaic_layers, MosaicLayer
 from .orientation import build_orientation_field
 from .tiles import Tile, tile_pixels
@@ -106,7 +106,7 @@ class MosaicCuts:
                     total=max(1, self.iterations * self.orientations),
                     visible=True,
                 )
-                gradient = sobel_magnitude(image)
+                gradient = normalized_gradient(image)
                 progress_bar.advance(task)
                 def orientation_callback(
                     pass_index: int,
@@ -179,7 +179,7 @@ class MosaicCuts:
                 )
                 progress_bar.advance(task)
         else:
-            gradient = sobel_magnitude(image)
+            gradient = normalized_gradient(image)
             def capture_callback(
                 pass_index: int,
                 alpha: int,
@@ -279,7 +279,7 @@ class MosaicCuts:
         field: np.ndarray,
     ) -> tuple[np.ndarray, tuple[Tile, ...]]:
         height, width = image.shape[:2]
-        gradient = sobel_magnitude(image)
+        gradient = normalized_gradient(image)
         layers = generate_mosaic_layers(
             height,
             width,

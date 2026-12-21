@@ -29,6 +29,16 @@ def sobel_magnitude(rgb: np.ndarray) -> np.ndarray:
     return np.hypot(gx, gy).astype(np.float32)
 
 
+def normalized_gradient(rgb: np.ndarray) -> np.ndarray:
+    """Return Sobel magnitude normalized to [0,1] for data costs."""
+    normalization = 4.0 * 255.0 * np.sqrt(2.0)
+    return np.clip(
+        sobel_magnitude(rgb) / normalization,
+        0.0,
+        1.0,
+    ).astype(np.float32)
+
+
 def integral_image(values: np.ndarray) -> np.ndarray:
     integral = np.zeros(
         (values.shape[0] + 1, values.shape[1] + 1),

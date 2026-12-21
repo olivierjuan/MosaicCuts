@@ -153,6 +153,7 @@ if njit is not None:
                                 maximum_contrast = contrast
 
                     gradient_sum = 0.0
+                    gradient_count = 0
                     radius = int(np.ceil(np.sqrt(2.0) * tile_size / 2.0)) + 1
                     y0 = max(0, y - radius)
                     y1 = min(height, y + radius + 1)
@@ -166,10 +167,16 @@ if njit is not None:
                             v = dy * cos - dx * sin
                             if abs(u) <= half and abs(v) <= half:
                                 gradient_sum += gradient[py, px]
+                                gradient_count += 1
 
                     unary[y, x, label_index] = np.float32(
                         alignment_weight * maximum_contrast
-                        + avoidance_weight * gradient_sum
+                        + avoidance_weight
+                        * (
+                            gradient_sum / gradient_count
+                            if gradient_count > 0
+                            else 0.0
+                        )
                     )
         return unary
 
@@ -269,9 +276,10 @@ def compute_data_costs(
                 gradient_sum = (
                     float(gradient[py, px].sum()) if py.size else 0.0
                 )
+                gradient_mean = gradient_sum / py.size if py.size else 0.0
                 unary[y, x, label] = np.float32(
                     alignment_weight * alignment
-                    + avoidance_weight * gradient_sum
+                    + avoidance_weight * gradient_mean
                 )
     return unary
 

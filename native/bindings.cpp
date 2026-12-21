@@ -46,7 +46,7 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
         throw nb::value_error("neighbors must have shape (edge_count, 2)");
     }
 
-    constexpr double cost_scale = 1.0;
+    constexpr double cost_scale = 100.0;
 
     try {
         GCoptimizationGeneralGraph gc(
@@ -118,7 +118,7 @@ alpha_expansion_callback(
         throw nb::value_error("neighbors must have shape (edge_count, 2)");
     }
 
-    constexpr double cost_scale = 1.0;
+    constexpr double cost_scale = 100.0;
 
     try {
         GCoptimizationGeneralGraph gc(
@@ -205,7 +205,7 @@ alpha_expansion_capture(
         throw nb::value_error("neighbors must have shape (edge_count, 2)");
     }
 
-    constexpr double cost_scale = 1.0;
+    constexpr double cost_scale = 100.0;
     try {
         GCoptimizationGeneralGraph gc(
             static_cast<int>(num_sites),

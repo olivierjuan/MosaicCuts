@@ -111,3 +111,68 @@ def test_expansion_capture_and_gif():
 
 def test_overlap_penalty_dominates_unary_costs():
     assert OVERLAP_PENALTY > 1e9
+
+
+def test_normalized_gradient_is_between_zero_and_one():
+    from mosaiccuts.image import normalized_gradient
+
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    image[:, 10:, :] = 255
+    gradient = normalized_gradient(image)
+
+    assert gradient.dtype == np.float32
+    assert float(gradient.min()) >= 0.0
+    assert float(gradient.max()) <= 1.0
+
+
+def test_disk_align_and_avoid_variations_are_comparable():
+    import mosaiccuts.orientation as orientation
+
+    size = 60
+    yy, xx = np.mgrid[:size, :size]
+    center = size // 2
+    radius = 15
+    disk = ((xx - center) ** 2 + (yy - center) ** 2 <= radius ** 2)
+    image = np.zeros((size, size, 3), dtype=np.uint8)
+    image[disk] = 255
+
+    from mosaiccuts.image import normalized_gradient
+    gradient = normalized_gradient(image)
+    costs = orientation.compute_data_costs(
+        image,
+        gradient,
+        tile_size=12,
+        orientations=32,
+        alignment_weight=-50.0,
+        avoidance_weight=20.0,
+    )
+
+    align_variation = []
+    avoid_variation = []
+    from mosaiccuts.tiles import tile_pixels
+    border_x = center + 12
+    border_y = center
+    for label in range(32):
+        angle = np.pi / 2.0 * label / 32
+        alignment = orientation.edge_alignment_score(
+            image,
+            border_x,
+            border_y,
+            angle,
+            12,
+        )
+        align_variation.append(-50.0 * alignment)
+        py, px = tile_pixels(
+            size,
+            size,
+            border_x,
+            border_y,
+            12,
+            angle,
+        )
+        avoid_variation.append(20.0 * float(gradient[py, px].mean()))
+
+    align_range = np.ptp(np.asarray(align_variation))
+    avoid_range = np.ptp(np.asarray(avoid_variation))
+    ratio = align_range / max(avoid_range, 1e-6)
+    assert 0.01 <= ratio <= 100.0
