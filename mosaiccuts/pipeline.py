@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
 
-from .image import load_rgb, normalized_gradient
+from .image import load_rgb, unit_gradient
 from .layers import generate_mosaic_layers, MosaicLayer
 from .orientation import build_orientation_field, compute_data_costs
 from .tiles import Tile, tile_pixels
@@ -109,7 +109,7 @@ class MosaicCuts:
                     total=max(1, self.iterations * self.orientations),
                     visible=True,
                 )
-                gradient = normalized_gradient(image)
+                gradient = unit_gradient(image)
                 data_costs = compute_data_costs(
                     image,
                     gradient,
@@ -187,7 +187,7 @@ class MosaicCuts:
                 )
                 progress_bar.advance(task)
         else:
-            gradient = normalized_gradient(image)
+            gradient = unit_gradient(image)
             data_costs = compute_data_costs(
                 image,
                 gradient,
@@ -249,7 +249,7 @@ class MosaicCuts:
     ) -> tuple[np.ndarray, tuple[Tile, ...]]:
         height, width = image.shape[:2]
         if data_costs is None:
-            gradient = normalized_gradient(image)
+            gradient = unit_gradient(image)
             data_costs = compute_data_costs(
                 image,
                 gradient,

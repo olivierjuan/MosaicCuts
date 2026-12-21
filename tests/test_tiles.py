@@ -31,7 +31,8 @@ def test_oriented_region_alignment_is_bounded():
     image[:, 6:, :] = 255
     score = edge_alignment_score(image, 6, 6, 0.0, 8)
 
-    assert 0.0 <= score <= 1.0
+    nominal_area = 8 * 8 / 2.0
+    assert 0.0 <= score <= np.sqrt(3.0) * nominal_area
 
 
 def test_oriented_region_mean_on_vertical_half_image():
@@ -257,5 +258,5 @@ def test_d_gradient_is_normalized_tile_mean():
                 if abs(u) <= half and abs(v) <= half:
                     sum_gradient += 1.0
                     count += 1
-        expected = 20.0 * sum_gradient / count
+        expected = 20.0 * (sum_gradient / count) * (8 * 8)
         assert cost == expected

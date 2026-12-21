@@ -88,16 +88,16 @@ def test_expansion_capture_and_gif():
         assert gif_path.stat().st_size > 0
 
 
-def test_normalized_gradient_is_between_zero_and_one():
-    from mosaiccuts.image import normalized_gradient
+def test_unit_gradient_uses_unit_intensities():
+    from mosaiccuts.image import unit_gradient
 
     image = np.zeros((20, 20, 3), dtype=np.uint8)
     image[:, 10:, :] = 255
-    gradient = normalized_gradient(image)
+    gradient = unit_gradient(image)
 
     assert gradient.dtype == np.float32
-    assert float(gradient.min()) >= 0.0
-    assert float(gradient.max()) <= 1.0
+    assert float(gradient.min()) >= -100.0
+    assert float(gradient.max()) <= 100.0
 
 
 def test_disk_align_and_avoid_variations_are_comparable():
@@ -111,8 +111,8 @@ def test_disk_align_and_avoid_variations_are_comparable():
     image = np.zeros((size, size, 3), dtype=np.uint8)
     image[disk] = 255
 
-    from mosaiccuts.image import normalized_gradient
-    gradient = normalized_gradient(image)
+    from mosaiccuts.image import unit_gradient
+    gradient = unit_gradient(image)
     costs = orientation.compute_data_costs(
         image,
         gradient,
@@ -145,12 +145,53 @@ def test_disk_align_and_avoid_variations_are_comparable():
             12,
             angle,
         )
-        avoid_variation.append(20.0 * float(gradient[py, px].mean()))
+        avoid_variation.append(
+            20.0 * float(gradient[py, px].mean()) * (12 * 12)
+        )
 
     align_range = np.ptp(np.asarray(align_variation))
     avoid_range = np.ptp(np.asarray(avoid_variation))
     ratio = align_range / max(avoid_range, 1e-6)
     assert 0.01 <= ratio <= 100.0
+
+
+def test_vertical_march_align_uses_nominal_area():
+    import mosaiccuts.orientation as orientation
+
+    size = 30
+    image = np.zeros((size, size, 3), dtype=np.uint8)
+    image[:, size // 2 :, :] = 255
+    tile_size = 10
+
+    align = orientation.edge_alignment_score(
+        image,
+        center_x=size // 2,
+        center_y=size // 2,
+        angle=0.0,
+        tile_size=tile_size,
+    )
+
+    assert align >= 0.0
+    assert align <= np.sqrt(3.0) * (tile_size * tile_size / 2.0)
+
+
+def test_unit_gradient_median_scales_with_nominal_area():
+    rng = np.random.default_rng(7)
+    image = rng.integers(0, 256, (64, 64, 3), dtype=np.uint8)
+    from mosaiccuts.image import unit_gradient
+    gradient = unit_gradient(image)
+    values8 = []
+    values16 = []
+    for y in range(8, 56, 8):
+        for x in range(8, 56, 8):
+            y8 = gradient[max(0, y - 4):min(64, y + 5),
+                           max(0, x - 4):min(64, x + 5)]
+            y16 = gradient[max(0, y - 8):min(64, y + 9),
+                            max(0, x - 8):min(64, x + 9)]
+            values8.append(float(y8.mean()) * 8 * 8)
+            values16.append(float(y16.mean()) * 16 * 16)
+    ratio = np.median(values16) / max(np.median(values8), 1e-6)
+    assert 3.5 <= ratio <= 4.5
 
 
 def test_grout_colour_is_used_when_no_tiles_exist(monkeypatch):

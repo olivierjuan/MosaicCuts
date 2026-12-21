@@ -50,7 +50,7 @@ class RotatedIntegralTables:
         sin = float(np.sin(angle))
 
         half = tile_size / 2.0
-        thickness = max(2.0, tile_size / 4.0)
+        thickness = tile_size / 2.0
         regions = (
             ((0.0, half, -half, half),
              (half, half + thickness, -half, half)),
@@ -102,7 +102,8 @@ class RotatedIntegralTables:
             )
             inner_mean = inner_sum / inner_area
             outer_mean = outer_sum / outer_area
+            inner_mean = inner_mean / 255.0
+            outer_mean = outer_mean / 255.0
             contrast = float(np.linalg.norm(inner_mean - outer_mean))
-            contrast /= 255.0 * np.sqrt(3.0)
             maximum = max(maximum, contrast)
-        return maximum
+        return maximum * (tile_size * tile_size / 2.0)

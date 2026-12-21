@@ -74,6 +74,18 @@ def test_alpha_expansion_capture_reports_label_frames():
     assert all(frame.shape == (4,) for _, _, _, _, frame in frames)
 
 
+def test_alpha_expansion_rejects_overflow_costs():
+    unary = np.full((1, 2), 1e10, dtype=np.float32)
+    pairwise = np.zeros((2, 2), dtype=np.float32)
+    neighbors = np.empty((0, 2), dtype=np.int32)
+
+    try:
+        _native.alpha_expansion(unary, pairwise, neighbors, 1)
+        assert False, "overflow should raise"
+    except ValueError:
+        pass
+
+
 def test_binary_cut_directed_edge_prefers_nonpreferred_configuration():
     cut = _native.binary_cut(
         np.array([0.0, 3.0]),

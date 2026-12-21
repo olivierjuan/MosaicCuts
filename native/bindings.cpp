@@ -11,23 +11,22 @@
 namespace nb = nanobind;
 
 namespace {
-double scale_for_gco(const float* unary,
-                     std::size_t unary_size,
-                     const float* neighbors,
-                     std::size_t neighbor_count,
-                     const float* pairwise,
-                     std::size_t pairwise_size) {
-    float maximum = 1.0f;
-    for (std::size_t i = 0; i < unary_size; ++i) {
-        maximum = std::max(maximum, std::abs(unary[i]));
+void validate_cost_scale(
+    nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
+    nb::ndarray<const float, nb::ndim<2>, nb::c_contig> pairwise) {
+    double maximum = 0.0;
+    for (std::size_t i = 0; i < unary.size(); ++i) {
+        maximum = std::max(maximum,
+                           static_cast<double>(std::abs(unary.data()[i])));
     }
-    for (std::size_t i = 0; i < pairwise_size; ++i) {
-        maximum = std::max(maximum, std::abs(pairwise[i]));
+    for (std::size_t i = 0; i < pairwise.size(); ++i) {
+        maximum = std::max(maximum,
+                           static_cast<double>(std::abs(pairwise.data()[i])));
     }
-    (void)neighbors;
-    (void)neighbor_count;
-    constexpr float target = 100000.0f;
-    return target / static_cast<double>(maximum);
+    if (maximum * 100.0 > 1e9) {
+        throw nb::value_error(
+            "Data or smooth cost exceeds GCO int32 energy range");
+    }
 }
 }
 
@@ -47,6 +46,7 @@ alpha_expansion(nb::ndarray<const float, nb::ndim<2>, nb::c_contig> unary,
     }
 
     constexpr double cost_scale = 100.0;
+    validate_cost_scale(unary, pairwise);
 
     try {
         GCoptimizationGeneralGraph gc(
@@ -119,6 +119,7 @@ alpha_expansion_callback(
     }
 
     constexpr double cost_scale = 100.0;
+    validate_cost_scale(unary, pairwise);
 
     try {
         GCoptimizationGeneralGraph gc(
@@ -206,6 +207,7 @@ alpha_expansion_capture(
     }
 
     constexpr double cost_scale = 100.0;
+    validate_cost_scale(unary, pairwise);
     try {
         GCoptimizationGeneralGraph gc(
             static_cast<int>(num_sites),

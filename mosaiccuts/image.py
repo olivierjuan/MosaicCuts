@@ -39,6 +39,14 @@ def normalized_gradient(rgb: np.ndarray) -> np.ndarray:
     ).astype(np.float32)
 
 
+def unit_gradient(rgb: np.ndarray) -> np.ndarray:
+    """Compute the paper's Sobel magnitude for RGB intensities in [0,1]."""
+    unit = np.asarray(rgb, dtype=np.float32)
+    if unit.max() > 1.0:
+        unit = unit / 255.0
+    return sobel_magnitude(unit)
+
+
 def integral_image(values: np.ndarray) -> np.ndarray:
     integral = np.zeros(
         (values.shape[0] + 1, values.shape[1] + 1),

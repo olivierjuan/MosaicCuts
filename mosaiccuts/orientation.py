@@ -46,7 +46,7 @@ def edge_alignment_score(
     tile_size: int,
 ) -> float:
     half = tile_size / 2.0
-    thickness = max(2.0, tile_size / 4.0)
+    thickness = tile_size / 2.0
     regions = (
         ((0.0, half, -half, half), (half, half + thickness, -half, half)),
         ((-half, 0.0, -half, half), (-half - thickness, -half, -half, half)),
@@ -57,14 +57,15 @@ def edge_alignment_score(
     for inner, outer in regions:
         inner_mean = _oriented_region_mean(
             image, center_x, center_y, angle, *inner
-        )
+        ) / 255.0
         outer_mean = _oriented_region_mean(
             image, center_x, center_y, angle, *outer
-        )
+        ) / 255.0
         contrasts.append(float(np.linalg.norm(inner_mean - outer_mean)))
     if not contrasts:
         return 0.0
-    return max(contrasts) / (255.0 * np.sqrt(3.0))
+    contrast = max(contrasts) / np.sqrt(3.0)
+    return contrast * (tile_size * tile_size / 2.0)
 
 
 if njit is not None:
@@ -82,7 +83,7 @@ if njit is not None:
         num_labels = labels.shape[0]
         unary = np.empty((height, width, num_labels), dtype=np.float32)
         half = tile_size / 2.0
-        thickness = max(2.0, tile_size / 4.0)
+        thickness = tile_size / 2.0
 
         for y in range(height):
             for x in range(width):
@@ -145,10 +146,9 @@ if njit is not None:
                                 difference = (
                                     inner_sum[channel] / inner_count
                                     - outer_sum[channel] / outer_count
-                                )
+                                ) / 255.0
                                 contrast += difference * difference
                             contrast = np.sqrt(contrast)
-                            contrast /= 255.0 * np.sqrt(3.0)
                             if contrast > maximum_contrast:
                                 maximum_contrast = contrast
 
@@ -170,13 +170,16 @@ if njit is not None:
                                 gradient_count += 1
 
                     unary[y, x, label_index] = np.float32(
-                        alignment_weight * maximum_contrast
+                        alignment_weight
+                        * maximum_contrast
+                        * (tile_size * tile_size / 2.0)
                         + avoidance_weight
                         * (
                             gradient_sum / gradient_count
                             if gradient_count > 0
                             else 0.0
                         )
+                        * (tile_size * tile_size)
                     )
         return unary
 
@@ -285,7 +288,9 @@ def compute_data_costs(
                 gradient_mean = gradient_sum / py.size if py.size else 0.0
                 unary[y, x, label] = np.float32(
                     alignment_weight * alignment
-                    + avoidance_weight * gradient_mean
+                    + avoidance_weight
+                    * gradient_mean
+                    * (tile_size * tile_size)
                 )
     return unary
 
@@ -305,7 +310,6 @@ def build_orientation_field(
 ) -> np.ndarray:
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
-    unary = np.empty((height, width, orientations), dtype=np.float32)
 
     unary = (
         data_costs
