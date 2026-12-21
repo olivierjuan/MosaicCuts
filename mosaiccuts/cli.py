@@ -23,6 +23,7 @@ class MosaicCutsConfig:
     gif: Path | None = None
     gif_duration: int = 100
     max_iterations: int | None = None
+    gap_weight: float = 1.0
 
 
 def main() -> None:
@@ -36,6 +37,7 @@ def main() -> None:
         iterations=config.iterations,
         seed=config.seed,
         max_iterations=config.max_iterations,
+        gap_weight=config.gap_weight,
     )
     console = Console()
 

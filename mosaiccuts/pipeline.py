@@ -72,6 +72,7 @@ class MosaicCuts:
         seed: int | None = None,
         max_iterations: int | None = None,
         grout_colour: tuple[int, int, int] = (40, 40, 40),
+        gap_weight: float = 1.0,
     ) -> None:
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
@@ -86,6 +87,7 @@ class MosaicCuts:
         self.seed = seed
         self.max_iterations = max_iterations
         self.grout_colour = grout_colour
+        self.gap_weight = gap_weight
 
     def render(
         self,
@@ -289,7 +291,7 @@ class MosaicCuts:
                 self.tile_size,
                 self.orientations,
                 self.smoothness_weight,
-                gap_weight=1.0,
+                gap_weight=self.gap_weight,
             )
             for incoming in remaining_layers:
                 if stitching_attempts >= max_iterations:
@@ -302,7 +304,7 @@ class MosaicCuts:
                     self.tile_size,
                     self.orientations,
                     data_costs,
-                    gap_weight=1.0,
+                    gap_weight=self.gap_weight,
                     smoothness_weight=self.smoothness_weight,
                 )
                 stitching_attempts += 1
@@ -312,7 +314,7 @@ class MosaicCuts:
                     self.tile_size,
                     self.orientations,
                     self.smoothness_weight,
-                    gap_weight=1.0,
+                    gap_weight=self.gap_weight,
                 )
                 if candidate_energy < current_energy:
                     current = candidate

@@ -76,3 +76,11 @@ def test_max_iterations_counts_stitchings_not_passes(monkeypatch):
     engine._pack(image, field)
 
     assert len(calls) == 2
+
+
+def test_gap_weight_is_configurable():
+    engine = MosaicCuts(
+        tile_size=8,
+        gap_weight=3.5,
+    )
+    assert engine.gap_weight == 3.5
