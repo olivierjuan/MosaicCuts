@@ -45,9 +45,9 @@ Cette étape est optimisée par alpha-expansion avec GCoptimization.
 
 ### 2. Génération des couches candidates
 
-Une tuile candidate est associée à chaque emplacement potentiel. Ces tuiles sont réparties dans plusieurs couches disjointes :
+Une tuile candidate est associée à chaque emplacement potentiel. Ces tuiles sont réparties dans plusieurs couches qui peuvent partager des centres :
 
-- une tuile ne peut appartenir qu'à une couche ;
+- une tuile peut appartenir à plusieurs couches ;
 - les tuiles d'une même couche ne se chevauchent pas ;
 - les tuiles sont choisies afin de réduire l'espace entre elles.
 
@@ -180,7 +180,6 @@ Une première implémentation fonctionnelle est disponible :
 - coûts orientés d'alignement et d'évitement ;
 - coûts exacts R/B accélérés par Numba ;
 - tables intégrales rotatives pour les régions R/B ;
-- mode direct des variables de visibilité ;
 - callback Python sur chaque passe alpha-expansion avec énergie courante ;
 - CLI Tyro avec affichage Rich ;
 - tests des solveurs, de la géométrie et du pipeline synthétique.
@@ -199,10 +198,6 @@ Une mosaïque générée par le pipeline Python à partir de *Starry Night* est 
 
 ![Exemple MosaicCuts](samples/starry_comparison_small.png)
 
-Une variante utilisant directement les variables de visibilité est disponible :
-
-![Exemple direct MosaicCuts](samples/starry_comparison_direct.png)
-
 Reproduire cet exemple :
 
 ```bash
@@ -214,16 +209,6 @@ python -m mosaiccuts \
   --seed 42
 ```
 
-Sélectionner l’optimisation directe des variables de visibilité :
-
-```bash
-python -m mosaiccuts \
-  --input samples/starry_input_small.png \
-  --output samples/starry_mosaic_direct.png \
-  --tile-size 10 \
-  --orientations 16 \
-  --packing-method direct
-```
 
 Extraire un GIF de la construction du champ d’orientation :
 

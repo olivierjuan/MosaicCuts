@@ -3,7 +3,6 @@ from pathlib import Path
 
 import numpy as np
 import colorsys
-from typing import Literal
 from PIL import Image
 from rich.console import Console
 from rich.progress import Progress
@@ -14,7 +13,6 @@ from .layers import generate_mosaic_layers, MosaicLayer
 from .orientation import build_orientation_field, compute_data_costs
 from .tiles import Tile, tile_pixels
 from .stitching import stitch_mosaic_layers
-from .visibility import optimize_visibility
 from .energy import mosaic_energy
 
 
@@ -72,8 +70,8 @@ class MosaicCuts:
         smoothness_weight: float = 20.0,
         iterations: int = 5,
         seed: int | None = None,
-        packing_method: Literal["layers", "direct"] = "layers",
         max_iterations: int | None = None,
+        grout_colour: tuple[int, int, int] = (40, 40, 40),
     ) -> None:
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
@@ -86,8 +84,8 @@ class MosaicCuts:
         self.smoothness_weight = smoothness_weight
         self.iterations = iterations
         self.seed = seed
-        self.packing_method = packing_method
         self.max_iterations = max_iterations
+        self.grout_colour = grout_colour
 
     def render(
         self,
@@ -163,11 +161,7 @@ class MosaicCuts:
                     ),
                 )
                 progress_bar.advance(task)
-                mosaic, tiles = (
-                    self._pack_direct(image, field, gradient)
-                    if self.packing_method == "direct"
-                    else self._pack(image, field)
-                )
+                mosaic, tiles = self._pack(image, field)
                 progress_bar.advance(task)
                 coverage = sum(
                     len(tile_pixels(
@@ -211,11 +205,7 @@ class MosaicCuts:
                     else None
                 ),
             )
-            mosaic, tiles = (
-                self._pack_direct(image, field, gradient)
-                if self.packing_method == "direct"
-                else self._pack(image, field)
-            )
+            mosaic, tiles = self._pack(image, field)
 
         result = MosaicResult(
             mosaic,
@@ -230,51 +220,6 @@ class MosaicCuts:
                 )
             result.save_expansion_gif(gif_path, gif_duration_ms)
         return result
-
-    def _pack_direct(
-        self,
-        image: np.ndarray,
-        field: np.ndarray,
-        gradient: np.ndarray,
-    ) -> tuple[np.ndarray, tuple[Tile, ...]]:
-        height, width = image.shape[:2]
-        selected = optimize_visibility(
-            image,
-            field,
-            gradient,
-            self.tile_size,
-            self.orientations,
-            seed=self.seed,
-            alignment_weight=self.alignment_weight,
-            avoidance_weight=self.avoidance_weight,
-        )
-
-        output = image.copy()
-        occupied = np.zeros((height, width), dtype=bool)
-        final_tiles: list[Tile] = []
-        for tile in selected:
-            angle = np.pi / 2.0 * tile.orientation / self.orientations
-            py, px = tile_pixels(
-                height,
-                width,
-                tile.center_x,
-                tile.center_y,
-                self.tile_size,
-                angle,
-            )
-            if py.size == 0 or np.any(occupied[py, px]):
-                continue
-            pixels = image[py, px]
-            colour = tuple(float(value) for value in pixels.mean(axis=0))
-            output[py, px] = np.asarray(colour)
-            occupied[py, px] = True
-            final_tiles.append(Tile(
-                center_x=tile.center_x,
-                center_y=tile.center_y,
-                orientation=tile.orientation,
-                average_colour=colour,
-            ))
-        return output, tuple(final_tiles)
 
     def _pack(
         self,
@@ -301,7 +246,8 @@ class MosaicCuts:
         )
 
         if not layers:
-            return image.copy(), ()
+            grout = np.asarray(self.grout_colour, dtype=np.float32)
+            return np.broadcast_to(grout, image.shape).copy(), ()
 
         rng = np.random.default_rng(self.seed)
         current = layers[int(rng.integers(len(layers)))]
@@ -351,7 +297,8 @@ class MosaicCuts:
             if not improved:
                 break
 
-        output = image.copy()
+        output = np.empty_like(image)
+        output[:] = np.asarray(self.grout_colour, dtype=np.float32)
         occupied = np.zeros((height, width), dtype=bool)
         selected: list[Tile] = []
         for tile in current.tiles:

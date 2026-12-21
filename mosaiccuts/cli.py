@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 import tyro
 from rich.console import Console
@@ -21,7 +20,6 @@ class MosaicCutsConfig:
     iterations: int = 5
     seed: int | None = None
     json: bool = False
-    packing_method: Literal["layers", "direct"] = "layers"
     gif: Path | None = None
     gif_duration: int = 100
     max_iterations: int | None = None
@@ -37,7 +35,6 @@ def main() -> None:
         smoothness_weight=config.smoothness_weight,
         iterations=config.iterations,
         seed=config.seed,
-        packing_method=config.packing_method,
         max_iterations=config.max_iterations,
     )
     console = Console()

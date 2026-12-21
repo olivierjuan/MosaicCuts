@@ -586,7 +586,6 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] rasterisation des tuiles en Python ;
 - [x] champ d'orientation via alpha-expansion ;
 - [x] coûts exacts R/B accélérés par Numba ;
-- [x] mode direct des variables de visibilité ;
 - [x] packing initial sans chevauchement ;
 - [x] génération de couches candidates disjointes ;
 - [x] stitching initial des couches via BK ;
@@ -594,7 +593,6 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] CLI Tyro/Rich ;
 - [x] tests natifs, géométriques, couches et stitching ;
 - [x] tables intégrales rotatives pour les régions R1-R4/B1-B4 ;
-- [x] optimisation directe des variables de visibilité avec coûts exacts et validation des recouvrements ;
 - [x] benchmark reproductible mono-résolution ;
 - [x] benchmark multi-résolution reproductible ;
 - [x] workflow CI macOS/Linux ;

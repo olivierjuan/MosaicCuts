@@ -4,7 +4,6 @@ import tempfile
 
 from mosaiccuts import MosaicCuts
 from mosaiccuts.tiles import tile_pixels
-from mosaiccuts.visibility import OVERLAP_PENALTY
 
 
 def test_synthetic_mosaic_has_no_overlap_and_valid_orientation():
@@ -37,53 +36,33 @@ def test_mosaic_reproduces_with_same_seed():
     assert np.array_equal(first.orientation_field, second.orientation_field)
 
 
-def test_direct_visibility_mode_has_no_overlap():
-    image = np.zeros((32, 32, 3), dtype=np.uint8)
-    image[8:24, 8:24] = 200
+def test_layer_mode_has_valid_result():
+    image = np.full((32, 32, 3), 127, dtype=np.uint8)
+    image[:, 16:, :] = (127, 180, 220)
+
     result = MosaicCuts(
         tile_size=6,
         orientations=8,
-        seed=3,
-        packing_method="direct",
+        seed=11,
     ).render(image)
+
+    assert result.image.shape == image.shape
+    assert result.orientation_field.shape == image.shape[:2]
+    assert result.tiles
 
     occupied = np.zeros((32, 32), dtype=bool)
     for tile in result.tiles:
         angle = np.pi / 2.0 * tile.orientation / 8
-        py, px = tile_pixels(32, 32, tile.center_x, tile.center_y, 6, angle)
+        py, px = tile_pixels(
+            32,
+            32,
+            tile.center_x,
+            tile.center_y,
+            6,
+            angle,
+        )
         assert not np.any(occupied[py, px])
         occupied[py, px] = True
-
-
-def test_layers_and_direct_modes_have_valid_results():
-    image = np.full((32, 32, 3), 127, dtype=np.uint8)
-    image[:, 16:, :] = (127, 180, 220)
-
-    for method in ("layers", "direct"):
-        result = MosaicCuts(
-            tile_size=6,
-            orientations=8,
-            seed=11,
-            packing_method=method,
-        ).render(image)
-
-        assert result.image.shape == image.shape
-        assert result.orientation_field.shape == image.shape[:2]
-        assert result.tiles
-
-        occupied = np.zeros((32, 32), dtype=bool)
-        for tile in result.tiles:
-            angle = np.pi / 2.0 * tile.orientation / 8
-            py, px = tile_pixels(
-                32,
-                32,
-                tile.center_x,
-                tile.center_y,
-                6,
-                angle,
-            )
-            assert not np.any(occupied[py, px])
-            occupied[py, px] = True
 
 
 def test_expansion_capture_and_gif():
@@ -107,10 +86,6 @@ def test_expansion_capture_and_gif():
         result.save_expansion_gif(gif_path, duration_ms=20)
         assert gif_path.exists()
         assert gif_path.stat().st_size > 0
-
-
-def test_overlap_penalty_dominates_unary_costs():
-    assert OVERLAP_PENALTY > 1e9
 
 
 def test_normalized_gradient_is_between_zero_and_one():
@@ -176,3 +151,27 @@ def test_disk_align_and_avoid_variations_are_comparable():
     avoid_range = np.ptp(np.asarray(avoid_variation))
     ratio = align_range / max(avoid_range, 1e-6)
     assert 0.01 <= ratio <= 100.0
+
+
+def test_grout_colour_is_used_when_no_tiles_exist(monkeypatch):
+    image = np.full((12, 12, 3), 255, dtype=np.uint8)
+    import mosaiccuts.pipeline as pipeline_module
+    monkeypatch.setattr(
+        pipeline_module,
+        "generate_mosaic_layers",
+        lambda *args, **kwargs: [],
+    )
+    engine = MosaicCuts(
+        tile_size=100,
+        grout_colour=(40, 40, 40),
+    )
+    result, tiles = engine._pack(
+        image,
+        np.zeros((12, 12), dtype=np.int32),
+    )
+
+    np.testing.assert_array_equal(
+        result,
+        np.full((12, 12, 3), 40, dtype=np.float32),
+    )
+    assert tiles == ()
