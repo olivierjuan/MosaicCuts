@@ -298,7 +298,6 @@ class MosaicCuts:
             self.tile_size,
             self.orientations,
             seed=self.seed,
-            max_layers=32,
         )
 
         if not layers:
