@@ -259,10 +259,21 @@ class MosaicCuts:
         )
 
         iterations = 0
-        while iterations < max_iterations:
+        stitching_attempts = 0
+        while stitching_attempts < max_iterations:
             rng.shuffle(remaining_layers)
             improved = False
+            current_energy = mosaic_energy(
+                current.tiles,
+                data_costs,
+                self.tile_size,
+                self.orientations,
+                self.smoothness_weight,
+                gap_weight=1.0,
+            )
             for incoming in remaining_layers:
+                if stitching_attempts >= max_iterations:
+                    break
                 candidate = stitch_mosaic_layers(
                     current,
                     incoming,
@@ -274,6 +285,7 @@ class MosaicCuts:
                     gap_weight=1.0,
                     smoothness_weight=self.smoothness_weight,
                 )
+                stitching_attempts += 1
                 candidate_energy = mosaic_energy(
                     candidate.tiles,
                     data_costs,
@@ -282,16 +294,9 @@ class MosaicCuts:
                     self.smoothness_weight,
                     gap_weight=1.0,
                 )
-                current_energy = mosaic_energy(
-                    current.tiles,
-                    data_costs,
-                    self.tile_size,
-                    self.orientations,
-                    self.smoothness_weight,
-                    gap_weight=1.0,
-                )
                 if candidate_energy < current_energy:
                     current = candidate
+                    current_energy = candidate_energy
                     improved = True
             iterations += 1
             if not improved:
