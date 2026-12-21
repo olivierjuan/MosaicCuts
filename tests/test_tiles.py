@@ -349,3 +349,82 @@ def test_tile_overlap_table_matches_raster_intersection():
                     )
                     # Test symmetry
                     assert table.overlaps(-dx, -dy, l2, l1) == actual
+
+
+def test_ring_offsets_lie_within_annulus():
+    from mosaiccuts.orientation import get_orientation_ring_offsets
+
+    for tile_size in (4, 8, 12, 16, 30):
+        offsets = get_orientation_ring_offsets(tile_size, directions=16)
+        assert len(offsets) == len(set(offsets))
+        for dy, dx in offsets:
+            norm = np.hypot(dy, dx)
+            assert tile_size <= norm <= np.sqrt(2.0) * tile_size, (
+                f"tile_size={tile_size}, offset={(dy, dx)} with norm {norm} "
+                f"outside [{tile_size}, {np.sqrt(2.0) * tile_size}]"
+            )
+
+
+def test_sparse_ring_neighbors_degree_bounded_and_in_bounds():
+    from collections import Counter
+    from mosaiccuts.orientation import build_orientation_neighbors_sparse
+
+    height, width, tile_size = 32, 32, 8
+    neighbors = build_orientation_neighbors_sparse(height, width, tile_size, directions=16)
+
+    assert neighbors.shape[1] == 2
+    assert np.all((neighbors[:, 0] >= 0) & (neighbors[:, 0] < height * width))
+    assert np.all((neighbors[:, 1] >= 0) & (neighbors[:, 1] < height * width))
+
+    unique_pairs = set(tuple(p) for p in neighbors)
+    assert len(unique_pairs) == len(neighbors)
+
+    outgoing_counts = Counter(neighbors[:, 0])
+    center_site = (height // 2) * width + (width // 2)
+    assert outgoing_counts[center_site] <= 16
+
+
+def test_ring_orientation_field_aligns_with_disk_tangent():
+    from mosaiccuts.image import unit_gradient
+    from mosaiccuts.orientation import build_orientation_field
+
+    size = 64
+    center = size // 2
+    radius = 20
+    yy, xx = np.mgrid[:size, :size]
+    dist = np.sqrt((xx - center) ** 2 + (yy - center) ** 2)
+    image = np.zeros((size, size, 3), dtype=np.uint8)
+    image[dist <= radius] = 255
+    gradient = unit_gradient(image)
+
+    tile_size = 8
+    orientations = 32
+
+    field = build_orientation_field(
+        image,
+        gradient,
+        tile_size=tile_size,
+        orientations=orientations,
+        smoothness_weight=1.5,
+        orientation_neighborhood="ring",
+        iterations=5,
+    )
+
+    crown_r = radius + tile_size / 2.0
+    crown_mask = (dist >= crown_r - 0.75) & (dist <= crown_r + 0.75)
+    cy, cx = np.where(crown_mask)
+
+    errors = []
+    for y, x in zip(cy, cx):
+        theta = np.arctan2(y - center, x - center)
+        tangent = (theta + np.pi / 2.0) % (np.pi / 2.0)
+        expected = (tangent / (np.pi / 2.0)) * orientations
+        actual = field[y, x]
+        err = abs(actual - expected)
+        err = min(err, orientations - err)
+        errors.append(err)
+
+    median_error = float(np.median(errors))
+    assert median_error < 2.0, (
+        f"Median orientation error {median_error:.2f} >= 2.0 labels"
+    )

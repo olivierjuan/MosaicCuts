@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import colorsys
@@ -74,6 +75,7 @@ class MosaicCuts:
         grout_colour: tuple[int, int, int] = (40, 40, 40),
         gap_weight: float = 1.0,
         max_layers: int | None = None,
+        orientation_neighborhood: Literal["paper", "ring"] = "ring",
     ) -> None:
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
@@ -90,6 +92,7 @@ class MosaicCuts:
         self.grout_colour = grout_colour
         self.gap_weight = gap_weight
         self.max_layers = max_layers
+        self.orientation_neighborhood = orientation_neighborhood
 
     def render(
         self,
@@ -172,6 +175,7 @@ class MosaicCuts:
                         else None
                     ),
                     data_costs=data_costs,
+                    orientation_neighborhood=self.orientation_neighborhood,
                 )
                 progress_bar.advance(task)
                 mosaic, tiles = self._pack(image, field, data_costs)
@@ -226,6 +230,7 @@ class MosaicCuts:
                     else None
                 ),
                 data_costs=data_costs,
+                orientation_neighborhood=self.orientation_neighborhood,
             )
             mosaic, tiles = self._pack(image, field, data_costs)
 

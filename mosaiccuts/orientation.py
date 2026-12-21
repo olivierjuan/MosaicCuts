@@ -1,3 +1,5 @@
+from typing import Literal
+
 import numpy as np
 try:
     from numba import njit
@@ -253,24 +255,52 @@ def build_pairwise_costs(
     return pairwise
 
 
-def build_orientation_neighbors(
-    height: int,
-    width: int,
-    tile_size: int,
-) -> np.ndarray:
+def get_orientation_paper_offsets(tile_size: int) -> list[tuple[int, int]]:
     threshold = np.sqrt(2.0) * tile_size
     radius = int(np.floor(threshold))
     offsets: list[tuple[int, int]] = []
     for dy in range(-radius, radius + 1):
         for dx in range(-radius, radius + 1):
             distance_squared = dy * dy + dx * dx
-            if distance_squared == 0:
-                continue
-            if distance_squared > threshold * threshold:
+            if distance_squared == 0 or distance_squared > threshold * threshold:
                 continue
             if dy > 0 or (dy == 0 and dx > 0):
                 offsets.append((dy, dx))
+    return offsets
 
+
+def get_orientation_ring_offsets(
+    tile_size: int,
+    directions: int = 16,
+    radii: list[int] | None = None,
+) -> list[tuple[int, int]]:
+    if radii is None:
+        radii = [int(round(0.5 * (1.0 + np.sqrt(2.0)) * tile_size))]
+
+    threshold_min = float(tile_size)
+    threshold_max = np.sqrt(2.0) * tile_size
+
+    unique_offsets: set[tuple[int, int]] = set()
+    for r in radii:
+        for k in range(directions):
+            theta = k * np.pi / directions
+            dy = int(round(r * np.sin(theta)))
+            dx = int(round(r * np.cos(theta)))
+            if dy == 0 and dx == 0:
+                continue
+            if dy < 0 or (dy == 0 and dx < 0):
+                dy, dx = -dy, -dx
+            norm = np.hypot(dy, dx)
+            if threshold_min <= norm <= threshold_max:
+                unique_offsets.add((dy, dx))
+    return sorted(unique_offsets)
+
+
+def _build_neighbor_pairs_from_offsets(
+    height: int,
+    width: int,
+    offsets: list[tuple[int, int]],
+) -> np.ndarray:
     pairs: list[np.ndarray] = []
     for dy, dx in offsets:
         y0 = max(0, -dy)
@@ -288,6 +318,28 @@ def build_orientation_neighbors(
         return np.empty((0, 2), dtype=np.int32)
     neighbors = np.concatenate(pairs, axis=0)
     return neighbors[np.lexsort((neighbors[:, 1], neighbors[:, 0]))]
+
+
+def build_orientation_neighbors(
+    height: int,
+    width: int,
+    tile_size: int,
+) -> np.ndarray:
+    """Build dense Euclidean disk orientation neighborhood dist <= sqrt(2)*tSize (§5.2)."""
+    offsets = get_orientation_paper_offsets(tile_size)
+    return _build_neighbor_pairs_from_offsets(height, width, offsets)
+
+
+def build_orientation_neighbors_sparse(
+    height: int,
+    width: int,
+    tile_size: int,
+    directions: int = 16,
+    radii: list[int] | None = None,
+) -> np.ndarray:
+    """Build sparse orientation neighborhood in ring [tSize, sqrt(2)*tSize] (REVIEWS.md:T9)."""
+    offsets = get_orientation_ring_offsets(tile_size, directions, radii)
+    return _build_neighbor_pairs_from_offsets(height, width, offsets)
 
 
 def compute_data_costs(
@@ -384,7 +436,16 @@ def build_orientation_field(
     callback=None,
     capture_callback=None,
     data_costs: np.ndarray | None = None,
+    orientation_neighborhood: Literal["paper", "ring"] = "ring",
 ) -> np.ndarray:
+    """Compute the optimal orientation field phi* using alpha-expansion (§6.1).
+
+    Parameters:
+    - orientation_neighborhood: "ring" uses a sparse ring neighborhood subsampled
+      along directions within [tSize, sqrt(2)*tSize] with pairwise costs scaled
+      by n_paper / n_ring to preserve total smoothness weight per pixel.
+      "paper" uses the dense Euclidean disk neighborhood dist <= sqrt(2)*tSize (§5.2).
+    """
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
 
@@ -412,16 +473,29 @@ def build_orientation_field(
         )
     )
 
-    pairwise = build_pairwise_costs(
-        orientations,
-        smoothness_weight,
-    )
-
-    neighbor_array = build_orientation_neighbors(
-        height,
-        width,
-        tile_size,
-    )
+    if orientation_neighborhood == "ring":
+        paper_offsets = get_orientation_paper_offsets(tile_size)
+        ring_offsets = get_orientation_ring_offsets(tile_size)
+        scale = len(paper_offsets) / max(1, len(ring_offsets))
+        pairwise = build_pairwise_costs(
+            orientations,
+            smoothness_weight * scale,
+        )
+        neighbor_array = build_orientation_neighbors_sparse(
+            height,
+            width,
+            tile_size,
+        )
+    else:
+        pairwise = build_pairwise_costs(
+            orientations,
+            smoothness_weight,
+        )
+        neighbor_array = build_orientation_neighbors(
+            height,
+            width,
+            tile_size,
+        )
 
     flat_unary = unary.reshape(height * width, orientations)
     if capture_callback is not None:

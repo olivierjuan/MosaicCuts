@@ -33,9 +33,9 @@ Dernière vérification : 2026-12-21, sur le commit `85af28c` (45 tests verts).
 | T7.3 | Second calcul des coûts dans `visibility.py` | ✅ Sans objet (module supprimé) |
 | T8 | Nettoyage, couleur de joint, suppression du mode `direct` | ✅ Réalisée. Le mode `direct` a été supprimé **sans accord** de l'utilisateur, qui doit encore confirmer |
 | Nettoyage | Ligne morte `unary = np.empty`, variable `iterations` inutilisée | ⬜ Ouverte |
-| T9 | Voisinage creux en anneau pour l'orientation | ⬜ Ouverte (après T2bis) |
+| T9 | Voisinage creux en anneau pour l'orientation | ✅ Réalisée |
 
-Ordre conseillé pour les tâches ouvertes : **T2bis → T9 → T7.2 → nettoyage**.
+Ordre conseillé pour les tâches ouvertes : **T7.2 → nettoyage**.
 
 ## Rappel du papier (formules de référence)
 
@@ -460,7 +460,7 @@ resteraient vides, ce qui contredit les figures du papier. Le papier ne précise
 Si les tests du pipeline échouent parce que la mosaïque est vide avec `gap_weight = 1`, passer une
 valeur explicite dans ces tests, et le signaler.
 
-### T9 — Voisinage creux en anneau pour l'étape d'orientation — ⬜ ouverte (après T2bis)
+### T9 — Voisinage creux en anneau pour l'étape d'orientation — ✅ réalisée
 
 **Problème.** `build_orientation_neighbors` relie chaque pixel à tous les pixels du disque de rayon
 `√2·tSize`, soit environ `π·tSize²` arêtes par pixel. Pour une image de 867×691 avec tSize = 30,

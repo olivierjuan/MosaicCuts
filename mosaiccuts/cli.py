@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import tyro
 from rich.console import Console
@@ -25,6 +26,7 @@ class MosaicCutsConfig:
     max_iterations: int | None = None
     gap_weight: float = 1.0
     max_layers: int | None = None
+    orientation_neighborhood: Literal["paper", "ring"] = "ring"
 
 
 def main() -> None:
@@ -40,6 +42,7 @@ def main() -> None:
         max_iterations=config.max_iterations,
         gap_weight=config.gap_weight,
         max_layers=config.max_layers,
+        orientation_neighborhood=config.orientation_neighborhood,
     )
     console = Console()
 
