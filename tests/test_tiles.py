@@ -200,6 +200,30 @@ def test_orientation_neighbors_follow_paper_distance():
         assert distance <= threshold
 
 
+def test_vectorized_orientation_neighbors_match_bruteforce():
+    height, width, tile_size = 12, 12, 4
+    threshold = np.sqrt(2.0) * tile_size
+    old_neighbors = []
+    for y in range(height):
+        for x in range(width):
+            site = y * width + x
+            for other_y in range(height):
+                for other_x in range(width):
+                    if (other_y, other_x) <= (y, x):
+                        continue
+                    dy = other_y - y
+                    dx = other_x - x
+                    if dy * dy + dx * dx <= threshold * threshold:
+                        old_neighbors.append((site, other_y * width + other_x))
+
+    from mosaiccuts.orientation import build_orientation_neighbors
+    new_neighbors = build_orientation_neighbors(height, width, tile_size)
+
+    expected = np.asarray(sorted(old_neighbors), dtype=np.int32)
+    actual = new_neighbors[np.lexsort((new_neighbors[:, 1], new_neighbors[:, 0]))]
+    np.testing.assert_array_equal(actual, expected)
+
+
 def test_d_gradient_is_normalized_tile_mean():
     import mosaiccuts.orientation as orientation
 

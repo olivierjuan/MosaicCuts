@@ -208,29 +208,35 @@ def build_orientation_neighbors(
     tile_size: int,
 ) -> np.ndarray:
     threshold = np.sqrt(2.0) * tile_size
-    radius = int(np.ceil(threshold))
-    neighbors: list[tuple[int, int]] = []
-    for y in range(height):
-        for x in range(width):
-            site = y * width + x
-            y0 = max(0, y - radius)
-            y1 = min(height, y + radius + 1)
-            x0 = max(0, x - radius)
-            x1 = min(width, x + radius + 1)
-            for other_y in range(y0, y1):
-                for other_x in range(x0, x1):
-                    if other_y == y and other_x == x:
-                        continue
-                    dy = other_y - y
-                    dx = other_x - x
-                    if dx * dx + dy * dy > threshold * threshold:
-                        continue
-                    other_site = other_y * width + other_x
-                    if site < other_site:
-                        neighbors.append((site, other_site))
-    if not neighbors:
+    radius = int(np.floor(threshold))
+    offsets: list[tuple[int, int]] = []
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            distance_squared = dy * dy + dx * dx
+            if distance_squared == 0:
+                continue
+            if distance_squared > threshold * threshold:
+                continue
+            if dy > 0 or (dy == 0 and dx > 0):
+                offsets.append((dy, dx))
+
+    pairs: list[np.ndarray] = []
+    for dy, dx in offsets:
+        y0 = max(0, -dy)
+        y1 = min(height, height - dy)
+        x0 = max(0, -dx)
+        x1 = min(width, width - dx)
+        if y1 <= y0 or x1 <= x0:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        first = yy * width + xx
+        second = (yy + dy) * width + (xx + dx)
+        pairs.append(np.stack((first.ravel(), second.ravel()), axis=1))
+
+    if not pairs:
         return np.empty((0, 2), dtype=np.int32)
-    return np.asarray(neighbors, dtype=np.int32)
+    neighbors = np.concatenate(pairs, axis=0)
+    return neighbors[np.lexsort((neighbors[:, 1], neighbors[:, 0]))]
 
 
 def compute_data_costs(
