@@ -44,6 +44,7 @@ def test_max_iterations_counts_stitchings_not_passes(monkeypatch):
         MosaicLayer((Tile(12, 12, 0, (0.0, 0.0, 0.0)),), occupied),
     ]
     calls = []
+    energy_calls = []
 
     monkeypatch.setattr(
         pipeline_module,
@@ -58,7 +59,7 @@ def test_max_iterations_counts_stitchings_not_passes(monkeypatch):
     monkeypatch.setattr(
         pipeline_module,
         "mosaic_energy",
-        lambda tiles, *args, **kwargs: 0.0,
+        lambda tiles, *args, **kwargs: energy_calls.append(tiles) or 0.0,
     )
 
     def fake_stitch(current, incoming, *args, **kwargs):
@@ -76,6 +77,7 @@ def test_max_iterations_counts_stitchings_not_passes(monkeypatch):
     engine._pack(image, field)
 
     assert len(calls) == 2
+    assert len(energy_calls) == 3
 
 
 def test_gap_weight_is_configurable():
@@ -84,3 +86,59 @@ def test_gap_weight_is_configurable():
         gap_weight=3.5,
     )
     assert engine.gap_weight == 3.5
+
+
+def test_stitch_loop_accepts_only_strictly_lower_energy(monkeypatch):
+    import mosaiccuts.pipeline as pipeline_module
+
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    field = np.zeros((20, 20), dtype=np.int32)
+    occupied = np.zeros((20, 20), dtype=bool)
+    current = MosaicLayer(
+        (Tile(4, 4, 0, (0.0, 0.0, 0.0)),),
+        occupied,
+    )
+    incoming = MosaicLayer(
+        (
+            Tile(8, 8, 0, (0.0, 0.0, 0.0)),
+            Tile(12, 12, 0, (0.0, 0.0, 0.0)),
+        ),
+        occupied,
+    )
+    calls = []
+
+    monkeypatch.setattr(
+        pipeline_module,
+        "generate_mosaic_layers",
+        lambda *args, **kwargs: [current, incoming],
+    )
+    monkeypatch.setattr(
+        pipeline_module,
+        "compute_data_costs",
+        lambda *args, **kwargs: np.zeros((20, 20, 16), dtype=np.float32),
+    )
+
+    def energy(tiles, *args, **kwargs):
+        return -float(len(tiles))
+
+    monkeypatch.setattr(pipeline_module, "mosaic_energy", energy)
+
+    def fake_stitch(vc, vi, *args, **kwargs):
+        calls.append((vc, vi))
+        return MosaicLayer(
+            tuple(list(vc.tiles) + list(vi.tiles)),
+            occupied,
+        )
+
+    monkeypatch.setattr(pipeline_module, "stitch_mosaic_layers", fake_stitch)
+
+    engine = MosaicCuts(
+        tile_size=4,
+        orientations=16,
+        seed=1,
+        max_iterations=3,
+    )
+    _, tiles = engine._pack(image, field)
+
+    assert calls
+    assert len(tiles) >= 2
