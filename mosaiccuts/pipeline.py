@@ -12,6 +12,7 @@ from rich.table import Table
 from .image import load_rgb, unit_gradient
 from .layers import generate_mosaic_layers, MosaicLayer
 from .orientation import build_orientation_field, compute_data_costs
+from .colgen import ColgenCallback, place_tiles_colgen
 from .placement import PlacementCallback, min_window, place_tiles
 from .tiles import Tile, tile_index_map
 from .stitching import stitch_mosaic_layers, stitch_mosaic_layers_2007
@@ -44,6 +45,12 @@ class MosaicResult:
     orientation_field: np.ndarray
     tiles: tuple[Tile, ...]
     expansion_frames: tuple[np.ndarray, ...] = ()
+    # Energy minimised by the placement step: the 2010 energy, or the
+    # 2007 Table 1 energy with stitching="2007".
+    energy: float | None = None
+    # placement="colgen" only: proven lower bound on the 2010 energy
+    # over all overlap-free candidate sets.
+    lower_bound: float | None = None
 
     def save(self, path: str | Path) -> None:
         Image.fromarray(np.clip(self.image, 0, 255).astype(np.uint8), "RGB").save(path)
@@ -108,22 +115,32 @@ class MosaicCuts:
         # any pixel, uniformly, as in 2010 §6.2.1.
         seed_from_uncovered: bool = True,
         # "lns" (default): window MILP search over the 2010 energy,
-        # without layers (see placement.py). "stitch": candidate
-        # layers and graph-cut stitching (2010 §6.2), needed for
-        # stitching="2007".
-        placement: Literal["lns", "stitch"] = "lns",
-        # lns only: candidate labels phi*_p + d for |d| <= slack; 0
+        # without layers (see placement.py). "colgen": lns, then
+        # column generation over image blocks, which can only improve
+        # it and proves a lower bound (see colgen.py); slow. "stitch":
+        # candidate layers and graph-cut stitching (2010 §6.2), needed
+        # for stitching="2007".
+        placement: Literal["lns", "colgen", "stitch"] = "lns",
+        # lns and colgen: candidate labels phi*_p + d for |d| <= slack; 0
         # keeps the orientation field fixed, 1 or more also optimises
         # orientations jointly with placement.
         orientation_slack: int = 0,
-        # lns only: window side in pixels (None: about 200 candidate
-        # centres per window), per
-        # window solve time limit in seconds, sweep cap (None: until a
-        # sweep gains less than 0.01%) and solver threads (None: CPUs).
+        # lns and colgen: window side in pixels (None: see
+        # placement.default_window), per window solve time limit in
+        # seconds, sweep cap (None: until a sweep gains less than
+        # 0.01%) and solver threads (None: CPUs).
         lns_window: int | None = None,
         lns_time_limit: float = 5.0,
         max_sweeps: int | None = None,
         workers: int | None = None,
+        # colgen only: block side in pixels (None: the lns window),
+        # time limit per block pricing solve in seconds, and caps on
+        # generation iterations and seconds (None: until the bound
+        # meets the master LP within 0.01%).
+        colgen_block: int | None = None,
+        colgen_pricing_time_limit: float = 20.0,
+        colgen_max_iterations: int | None = None,
+        colgen_max_time: float | None = None,
     ) -> None:
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
@@ -133,13 +150,17 @@ class MosaicCuts:
             raise ValueError("min_tile_visibility must be in [0, 1]")
         if stitching not in ("2010", "2007"):
             raise ValueError("stitching must be '2010' or '2007'")
-        if placement not in ("lns", "stitch"):
-            raise ValueError("placement must be 'lns' or 'stitch'")
-        if placement == "lns" and stitching == "2007":
+        if placement not in ("lns", "colgen", "stitch"):
+            raise ValueError("placement must be 'lns', 'colgen' or 'stitch'")
+        if placement != "stitch" and stitching == "2007":
             raise ValueError(
-                "placement='lns' minimises the 2010 energy; "
+                f"placement='{placement}' minimises the 2010 energy; "
                 "use placement='stitch' with stitching='2007'"
             )
+        if colgen_block is not None and colgen_block < 1:
+            raise ValueError("colgen_block must be positive")
+        if colgen_max_iterations is not None and colgen_max_iterations < 1:
+            raise ValueError("colgen_max_iterations must be at least 1")
         if orientation_slack < 0:
             raise ValueError("orientation_slack must be non-negative")
         if lns_window is not None and lns_window < min_window(tile_size):
@@ -169,6 +190,10 @@ class MosaicCuts:
         self.lns_time_limit = lns_time_limit
         self.max_sweeps = max_sweeps
         self.workers = workers
+        self.colgen_block = colgen_block
+        self.colgen_pricing_time_limit = colgen_pricing_time_limit
+        self.colgen_max_iterations = colgen_max_iterations
+        self.colgen_max_time = colgen_max_time
 
     def render(
         self,
@@ -309,11 +334,30 @@ class MosaicCuts:
                         ),
                     )
 
-                mosaic, tiles = self._pack(
+                colgen_task = progress_bar.add_task(
+                    "Column generation", total=None, visible=False
+                )
+
+                def colgen_callback(
+                    iteration: int, value: float, bound: float, energy: float
+                ) -> None:
+                    progress_bar.update(
+                        colgen_task,
+                        visible=True,
+                        description=(
+                            f"Column generation iteration {iteration}: "
+                            f"LP {value:.6g}, bound {bound:.6g}, energy "
+                            f"{energy:.6g} (gap "
+                            f"{(energy - bound) / max(abs(energy), 1e-12):.3%})"
+                        ),
+                    )
+
+                mosaic, tiles, energy, lower_bound = self._pack(
                     image, field, data_costs, gradient,
                     stitch_callback=stitch_callback,
                     layer_callback=layer_callback,
                     placement_callback=placement_callback,
+                    colgen_callback=colgen_callback,
                 )
                 progress_bar.advance(task)
                 progress_bar.advance(task)
@@ -357,13 +401,17 @@ class MosaicCuts:
                 data_costs=data_costs,
                 orientation_neighborhood=self.orientation_neighborhood,
             )
-            mosaic, tiles = self._pack(image, field, data_costs, gradient)
+            mosaic, tiles, energy, lower_bound = self._pack(
+                image, field, data_costs, gradient
+            )
 
         result = MosaicResult(
             mosaic,
             field,
             tiles,
             tuple(expansion_frames),
+            energy,
+            lower_bound,
         )
         if gif_path is not None:
             if not expansion_frames:
@@ -382,8 +430,9 @@ class MosaicCuts:
         stitch_callback: StitchCallback | None = None,
         layer_callback: LayerCallback | None = None,
         placement_callback: PlacementCallback | None = None,
-    ) -> tuple[np.ndarray, tuple[Tile, ...]]:
-        height, width = image.shape[:2]
+        colgen_callback: ColgenCallback | None = None,
+    ) -> tuple[np.ndarray, tuple[Tile, ...], float, float | None]:
+        """Rendered mosaic, kept tiles, placement energy and lower bound."""
         if gradient is None:
             gradient = unit_gradient(image)
         if data_costs is None:
@@ -395,13 +444,13 @@ class MosaicCuts:
                 self.alignment_weight,
                 self.avoidance_weight,
             )
-        if self.placement == "lns":
-            xs, ys, labels = place_tiles(
-                field,
-                data_costs,
-                self.tile_size,
-                self.orientations,
-                self.smoothness_weight,
+        if self.placement == "stitch":
+            xs, ys, labels, energy = self._stitch(
+                field, data_costs, gradient, stitch_callback, layer_callback
+            )
+            lower_bound = None
+        else:
+            options = dict(
                 gap_weight=self.gap_weight,
                 min_visibility=self.min_tile_visibility,
                 orientation_slack=self.orientation_slack,
@@ -411,11 +460,26 @@ class MosaicCuts:
                 workers=self.workers,
                 callback=placement_callback,
             )
-        else:
-            xs, ys, labels = self._stitch(
-                field, data_costs, gradient, stitch_callback, layer_callback
-            )
-        return self._render_tiles(image, xs, ys, labels)
+            if self.placement == "colgen":
+                placement = place_tiles_colgen(
+                    field, data_costs, self.tile_size, self.orientations,
+                    self.smoothness_weight,
+                    block=self.colgen_block,
+                    pricing_time_limit=self.colgen_pricing_time_limit,
+                    max_iterations=self.colgen_max_iterations,
+                    max_time=self.colgen_max_time,
+                    colgen_callback=colgen_callback,
+                    **options,
+                )
+            else:
+                placement = place_tiles(
+                    field, data_costs, self.tile_size, self.orientations,
+                    self.smoothness_weight, **options,
+                )
+            xs, ys, labels = placement.xs, placement.ys, placement.labels
+            energy, lower_bound = placement.energy, placement.lower_bound
+        mosaic, tiles = self._render_tiles(image, xs, ys, labels)
+        return mosaic, tiles, energy, lower_bound
 
     def _stitch(
         self,
@@ -424,8 +488,8 @@ class MosaicCuts:
         gradient: np.ndarray,
         stitch_callback: StitchCallback | None,
         layer_callback: LayerCallback | None,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Layers + stitching (2010 §6.2); kept (centre x, centre y, label)."""
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+        """Layers + stitching (2010 §6.2); kept (centre x, centre y, label), energy."""
         height, width = field.shape
         layers = generate_mosaic_layers(
             height,
@@ -442,7 +506,7 @@ class MosaicCuts:
 
         if not layers:
             empty = np.empty(0, dtype=np.int64)
-            return empty, empty, empty
+            return empty, empty, empty, 0.0
 
         gap_weight = self.gap_weight
         rng = np.random.default_rng(self.seed)
@@ -513,7 +577,7 @@ class MosaicCuts:
             if not accepted:
                 break
             pass_index += 1
-        return current.arrays
+        return (*current.arrays, current_energy)
 
     def _render_tiles(
         self,

@@ -192,7 +192,7 @@ def test_stitch_loop_accepts_only_strictly_lower_energy(monkeypatch):
         max_iterations=3,
         placement="stitch",
     )
-    _, tiles = engine._pack(image, field)
+    _, tiles, _, _ = engine._pack(image, field)
 
     assert calls
     assert len(tiles) >= 2

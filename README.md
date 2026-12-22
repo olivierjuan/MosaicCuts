@@ -51,10 +51,24 @@ Par défaut, les tuiles sont placées sans couches ni stitching : on minimise di
 - recherche à grand voisinage : l'image est découpée en fenêtres carrées ; les candidats centrés dans une fenêtre sont réoptimisés exactement par un PLNE (HiGHS via `scipy.optimize.milp`), le reste étant fixé ; une fenêtre ne garde jamais une solution moins bonne ;
 - les fenêtres de même couleur d'un damier 2×2 n'interagissent pas et sont résolues en parallèle ; chaque passe décale la grille d'une demi-fenêtre ;
 - arrêt quand une passe gagne moins de 0,01 % de l'énergie (ou après `max_sweeps` passes) ;
-- taille de fenêtre par défaut : environ 200 centres candidats par fenêtre (`lns_window` pour la fixer), `lns_time_limit` secondes au plus par fenêtre ;
+- taille de fenêtre par défaut : environ 45 000 paires de candidats en interaction (chevauchement ou lissage) par fenêtre, soit 89 px pour `tile_size=30` et 99 px pour `tile_size=9` sur `starry_1` (`lns_window` pour la fixer) ; `lns_time_limit` secondes au plus par fenêtre (5 par défaut) ;
 - `orientation_slack=K` autorise les labels `phi*_p ± K` (placement et orientation conjoints) ; la recherche part du résultat à champ fixé et ne peut donc pas faire pire.
 
-Sur `starry_1` (867×691, 32 orientations, énergie 2010), le placement direct atteint une énergie plus basse que couches + stitching, beaucoup plus vite : -1 131 263 en 74 s contre -1 127 075 en 270 s avec `tile_size=9`, et -400 593 en 42 s contre -394 468 en 1631 s avec `tile_size=30` (placement seul, hors champ d'orientation).
+Sur `starry_1` (867×691, 32 orientations, énergie 2010), le placement direct atteint une énergie plus basse que couches + stitching, beaucoup plus vite : -1 131 773 en 85 s (CLI complète, champ d'orientation compris) contre -1 127 075 en 270 s (stitching seul) avec `tile_size=9`, et -400 593 en 42 s contre -394 468 en 1631 s avec `tile_size=30` (placement seul, hors champ d'orientation).
+
+Le nombre de paires règle le temps de résolution d'une fenêtre mieux que le nombre de centres : avec `tile_size=30`, un candidat interagit avec environ 225 autres, contre 55 avec `tile_size=9`. Avec `tile_size=9`, les fenêtres de 96 px atteignent -1 130 789 en 68 s, contre -1 130 024 en 73 s pour l'ancien réglage (48 px, environ 200 centres). Elles atteignent souvent la limite de temps : `lns_time_limit=30` donne -1 134 214 en 240 s. Avec `tile_size=30`, la limite n'est pas atteinte et 30 s ne change rien.
+
+#### Variante avec borne : génération de colonnes (`placement="colgen"`)
+
+`placement="colgen"` lance d'abord la recherche par fenêtres, puis une génération de colonnes à la manière du *cutting stock* (décomposition de Dantzig-Wolfe par blocs, voir `column_generation.md`) :
+
+- l'image est découpée en blocs carrés (`colgen_block`, par défaut la taille de fenêtre) ; un candidat appartient au bloc qui contient son centre ;
+- une colonne est un motif : un ensemble sans chevauchement de candidats d'un bloc, de coût égal à son énergie exacte dans le bloc ;
+- le maître choisit un motif par bloc, avec une contrainte par clique de pixels partagée entre blocs et une variable de lissage par paire de tuiles voisines de blocs différents ; en nombres entiers, son objectif est exactement l'énergie 2010 ;
+- le pricing résout un PLNE par bloc, en parallèle, aux prix duaux du maître (lissage de Wentges) ; ses bornes duales donnent une borne inférieure lagrangienne valide ;
+- arrêt quand le maître et la borne se rejoignent à 0,01 % près, ou après `colgen_max_iterations` itérations ou `colgen_max_time` secondes ; le maître est ensuite résolu en nombres entiers sur les motifs générés, puis la recherche par fenêtres repart de la meilleure solution. Le résultat n'est donc jamais moins bon que `placement="lns"`.
+
+`MosaicResult.lower_bound` (et la CLI) donne alors une borne prouvée sur l'énergie de tout placement sans chevauchement, donc l'écart à l'optimum. Sur un extrait 200×200 de `starry_1` (`tile_size=9`), la CLI atteint -90 943,2 avec une borne de -90 945,1 (écart prouvé 0,002 %) en 3 min 27 s ; c'est l'optimum donné par le PLNE complet de l'extrait. C'est beaucoup plus lent sur une image entière : sur `starry_1` complet, le prototype a mis 44 min pour un écart prouvé de 0,95 %. À réserver aux petites images ou à la certification d'un résultat.
 
 `placement="stitch"` conserve les étapes 3 et 4 ci-dessous (couches + stitching du papier), obligatoires pour `stitching="2007"`.
 
@@ -112,6 +126,7 @@ MosaicCuts/
 │   ├── tiles.py
 │   ├── orientation.py
 │   ├── placement.py
+│   ├── colgen.py
 │   ├── layers.py
 │   └── stitching.py
 ├── native/
@@ -141,11 +156,12 @@ result = MosaicCuts(
     orientation_neighborhood="grid4",  # 2007, ou "paper" : disque sqrt(2)*tSize (2010)
     min_tile_visibility=0.5,  # part minimale de la tuile dans l'image
     seed_from_uncovered=True,  # False : pixel de départ tiré dans tout P (2010 §6.2.1)
-    placement="lns",  # ou "stitch" : couches + stitching (requis pour stitching="2007")
-    orientation_slack=0,  # lns : labels phi* ± K (0 : champ d'orientation fixé)
+    placement="lns",  # "colgen" : + génération de colonnes et borne ; "stitch" : couches + stitching (requis pour stitching="2007")
+    orientation_slack=0,  # lns/colgen : labels phi* ± K (0 : champ d'orientation fixé)
 ).render(image)
 
 result.save("mosaic.png")
+print(result.energy, result.lower_bound)  # lower_bound : placement="colgen" seulement
 ```
 
 Interface en ligne de commande envisagée :
@@ -198,6 +214,7 @@ Une première implémentation fonctionnelle est disponible :
 - packing Python sans chevauchement ;
 - génération de couches candidates selon §6.2.1 (couverture de tous les centres, couches non disjointes) ;
 - placement direct par recherche à grand voisinage (PLNE par fenêtre, HiGHS), par défaut ;
+- génération de colonnes par blocs avec borne inférieure prouvée (`placement="colgen"`) ;
 - stitching des couches selon les éqs. 13–16 avec la liaison BK MaxFlow (`placement="stitch"`) ;
 - extension native nanobind ;
 - coûts orientés d'alignement et d'évitement ;

@@ -37,15 +37,39 @@ PlacementCallback = Callable[[int, int, int, float], None]
 # A sweep gaining less than this fraction of |energy| ends the search.
 SWEEP_TOLERANCE = 1e-4
 
-# Default window: about this many candidate centres per window. Solve
-# time grows fast with it; on starry_1 (867x691) 200 picks ~48 px for
-# tile_size 9 and ~90 px for tile_size 30, the best measured sides.
-WINDOW_CENTRES = 200.0
+# Default window: about this many interacting candidate pairs (overlap
+# or smoothness) per window, what window solve time follows. On starry_1
+# (867x691, 32 labels) it picks 89 px for tile_size 30 and 99 px for
+# tile_size 9, where 96 px beat 48 px (about 200 centres) at equal time.
+WINDOW_PAIRS = 45000.0
 
 
 def min_window(tile_size: int) -> int:
     """Smallest window keeping same-colour windows independent."""
     return int(np.ceil(np.sqrt(2.0) * tile_size))
+
+
+def default_window(
+    problem: _Problem, shape: tuple[int, int], tile_size: int
+) -> int:
+    """Window side holding about ``WINDOW_PAIRS`` interacting pairs."""
+    # The symmetric CSR holds each pair twice.
+    density = max(len(problem.neighbours) // 2, 1) / (shape[0] * shape[1])
+    return max(min_window(tile_size), round(np.sqrt(WINDOW_PAIRS / density)))
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Kept tiles (centre x, centre y, label) and their 2010 energy."""
+
+    xs: np.ndarray
+    ys: np.ndarray
+    labels: np.ndarray
+    # ``mosaic_energy`` of the kept tiles.
+    energy: float
+    # Proven lower bound on the energy of any overlap-free candidate
+    # set (column generation only).
+    lower_bound: float | None = None
 
 
 @dataclass(frozen=True)
@@ -327,6 +351,81 @@ def _window_model(
     return allowed, linear, pair_a, pair_b, pair_w, row_ptr, columns
 
 
+def _model(
+    problem: _Problem,
+    free: np.ndarray,
+    box: tuple[int, int, int, int],
+    selected: np.ndarray,
+):
+    """``_window_model`` of ``free`` (ascending) in ``box``."""
+    return _window_model(
+        free, *box, selected, problem.cost, problem.indptr,
+        problem.neighbours, problem.overlap, problem.weight, problem.xs,
+        problem.ys, problem.labels, problem.keys, problem.offsets_y,
+        problem.offsets_x, problem.areas, problem.reach,
+    )
+
+
+def _solve_model(
+    linear: np.ndarray,
+    pair_a: np.ndarray,
+    pair_b: np.ndarray,
+    pair_w: np.ndarray,
+    row_ptr: np.ndarray,
+    columns: np.ndarray,
+    time_limit: float,
+) -> tuple[np.ndarray | None, float]:
+    """Minimise ``linear @ x + pair_w @ (x[pair_a] * x[pair_b])``, x binary.
+
+    At most one candidate per pixel clique (CSR ``row_ptr``/``columns``).
+    Returns the best kept mask found (None if the solver found none in
+    ``time_limit`` seconds) and a lower bound on the optimum.
+    """
+    m = len(linear)
+    pairs = len(pair_w)
+    cliques = len(row_ptr) - 1
+    # Without constraints, or when no candidate pays (pair weights are
+    # positive), the best set keeps exactly the negative candidates.
+    if m == 0 or cliques + pairs == 0 or linear.min() >= 0.0:
+        kept = linear < 0.0
+        return kept, float(linear[kept].sum())
+    # Smoothness product y_ab >= x_a + x_b - 1; minimising w_ab > 0
+    # makes y_ab = x_a * x_b, so y stays continuous.
+    indptr = np.concatenate([row_ptr, row_ptr[-1] + 3 * np.arange(1, pairs + 1)])
+    indices = np.concatenate([
+        columns,
+        np.stack([pair_a, pair_b, m + np.arange(pairs)], axis=1).ravel(),
+    ])
+    data = np.concatenate([np.ones(len(columns)), np.tile([1.0, 1.0, -1.0], pairs)])
+    matrix = csr_matrix((data, indices, indptr), shape=(cliques + pairs, m + pairs))
+    result = milp(
+        np.concatenate([linear, pair_w]),
+        integrality=np.concatenate([np.ones(m), np.zeros(pairs)]),
+        bounds=Bounds(0.0, 1.0),
+        constraints=LinearConstraint(matrix, -np.inf, 1.0),
+        options={"time_limit": time_limit},
+    )
+    # Keeping every paying candidate, ignoring cliques and pairs, is a
+    # relaxation: a bound even when the solver reports none.
+    bound = float(linear[linear < 0.0].sum())
+    dual = getattr(result, "mip_dual_bound", None)
+    if dual is not None and np.isfinite(dual):
+        bound = max(bound, float(dual))
+    if result.x is None:
+        return None, bound
+    return result.x[:m] > 0.5, bound
+
+
+def _energy(problem: _Problem, selected: np.ndarray) -> float:
+    """``mosaic_energy`` of the kept mask (``inf`` on overlap)."""
+    source = np.repeat(np.arange(len(selected)), np.diff(problem.indptr))
+    both = selected[source] & selected[problem.neighbours]
+    if np.any(both & problem.overlap):
+        return float("inf")
+    # Each pair appears twice in the symmetric CSR.
+    return float(problem.cost[selected].sum() + problem.weight[both].sum() / 2.0)
+
+
 @jit()
 def _greedy(cost, indptr, neighbours, overlap, weight):
     """Kept mask of a greedy fill, cheapest candidates first, and its energy.
@@ -363,42 +462,18 @@ def _solve_window(
     time_limit: float,
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Best kept set of ``free`` given the rest; (vars, values, energy change)."""
-    x0, y0, x1, y1 = box
-    allowed, linear, pair_a, pair_b, pair_w, row_ptr, columns = _window_model(
-        free, x0, y0, x1, y1, selected, problem.cost, problem.indptr,
-        problem.neighbours, problem.overlap, problem.weight, problem.xs,
-        problem.ys, problem.labels, problem.keys, problem.offsets_y,
-        problem.offsets_x, problem.areas, problem.reach,
+    allowed, linear, pair_a, pair_b, pair_w, row_ptr, columns = _model(
+        problem, free, box, selected
     )
     variables = free[allowed]
     old = selected[variables]
-    m = len(variables)
-    pairs = len(pair_w)
-    cliques = len(row_ptr) - 1
-    if m == 0:
+    if len(variables) == 0:
         return variables, old, 0.0
-    if cliques + pairs == 0:
-        new = linear < 0.0
-    else:
-        # Smoothness product y_ab >= x_a + x_b - 1; minimising w_ab > 0
-        # makes y_ab = x_a * x_b, so y stays continuous.
-        indptr = np.concatenate([row_ptr, row_ptr[-1] + 3 * np.arange(1, pairs + 1)])
-        indices = np.concatenate([
-            columns,
-            np.stack([pair_a, pair_b, m + np.arange(pairs)], axis=1).ravel(),
-        ])
-        data = np.concatenate([np.ones(len(columns)), np.tile([1.0, 1.0, -1.0], pairs)])
-        matrix = csr_matrix((data, indices, indptr), shape=(cliques + pairs, m + pairs))
-        result = milp(
-            np.concatenate([linear, pair_w]),
-            integrality=np.concatenate([np.ones(m), np.zeros(pairs)]),
-            bounds=Bounds(0.0, 1.0),
-            constraints=LinearConstraint(matrix, -np.inf, 1.0),
-            options={"time_limit": time_limit},
-        )
-        if result.x is None:
-            return variables, old, 0.0
-        new = result.x[:m] > 0.5
+    new, _ = _solve_model(
+        linear, pair_a, pair_b, pair_w, row_ptr, columns, time_limit
+    )
+    if new is None:
+        return variables, old, 0.0
 
     def value(kept: np.ndarray) -> float:
         return float(linear @ kept + pair_w @ (kept[pair_a] & kept[pair_b]))
@@ -425,11 +500,11 @@ def place_tiles(
     max_sweeps: int | None = None,
     workers: int | None = None,
     callback: PlacementCallback | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> Placement:
     """Kept tiles (centre x, centre y, label) minimising the 2010 energy.
 
     ``window`` is the window side in pixels (default: about
-    ``WINDOW_CENTRES`` candidate centres per window, at least
+    ``WINDOW_PAIRS`` interacting pairs per window, at least
     ``min_window(tile_size)``); ``time_limit`` bounds each
     window solve in seconds. Sweeps stop once one gains less than
     ``SWEEP_TOLERANCE * |energy|``, or after ``max_sweeps``. With
@@ -438,8 +513,52 @@ def place_tiles(
     superset), so it never ends above the fixed-field result; each
     phase has its own ``max_sweeps`` and the sweep index keeps counting
     across phases. The energy
-    reported to ``callback`` is ``mosaic_energy`` of the kept tiles.
+    reported to ``callback`` and returned is ``mosaic_energy`` of the
+    kept tiles.
     """
+    with ThreadPoolExecutor(workers or os.cpu_count()) as pool:
+        return _lns(
+            pool, field, data_costs, tile_size, orientations,
+            smoothness_weight, gap_weight, min_visibility,
+            orientation_slack, window, time_limit, max_sweeps, callback,
+        ).placement()
+
+
+@dataclass
+class _Search:
+    """State of a window search: kept mask over ``problem``'s candidates."""
+
+    problem: _Problem
+    selected: np.ndarray
+    energy: float
+    # Window side, next sweep index.
+    size: int
+    sweep: int
+
+    def placement(self, lower_bound: float | None = None) -> Placement:
+        keep = self.selected
+        return Placement(
+            self.problem.xs[keep], self.problem.ys[keep],
+            self.problem.labels[keep], self.energy, lower_bound,
+        )
+
+
+def _lns(
+    pool: ThreadPoolExecutor,
+    field: np.ndarray,
+    data_costs: np.ndarray,
+    tile_size: int,
+    orientations: int,
+    smoothness_weight: float,
+    gap_weight: float,
+    min_visibility: float,
+    orientation_slack: int,
+    window: int | None,
+    time_limit: float,
+    max_sweeps: int | None,
+    callback: PlacementCallback | None,
+) -> _Search:
+    """Greedy start, then window sweeps (see ``place_tiles``)."""
     if orientation_slack < 0:
         raise ValueError("orientation_slack must be non-negative")
     if window is not None and window < min_window(tile_size):
@@ -450,47 +569,41 @@ def place_tiles(
         field, data_costs, tile_size, orientations, smoothness_weight,
         gap_weight, min_visibility, orientation_slack,
     )
-    if window is not None:
-        size = window
-    else:
-        centres = len(np.unique(problem.ys * field.shape[1] + problem.xs))
-        density = max(centres, 1) / field.size
-        size = max(min_window(tile_size), round(np.sqrt(WINDOW_CENTRES / density)))
-    with ThreadPoolExecutor(workers or os.cpu_count()) as pool:
-        sweep = 0
-        if orientation_slack == 0:
-            selected, energy = _greedy(
-                problem.cost, problem.indptr, problem.neighbours,
-                problem.overlap, problem.weight,
-            )
-        else:
-            fixed = _build_problem(
-                field, data_costs, tile_size, orientations, smoothness_weight,
-                gap_weight, min_visibility, 0,
-            )
-            kept, energy = _greedy(
-                fixed.cost, fixed.indptr, fixed.neighbours, fixed.overlap,
-                fixed.weight,
-            )
-            kept, energy, sweep = _search(
-                pool, fixed, kept, energy, size, 0, time_limit, max_sweeps,
-                callback,
-            )
-            # Fixed candidates are joint candidates: carry the kept set over.
-            def code(p: _Problem, keep: np.ndarray | slice) -> np.ndarray:
-                return (
-                    p.ys[keep].astype(np.int64) * field.shape[1] + p.xs[keep]
-                ) * orientations + p.labels[keep]
-
-            codes = code(problem, slice(None))
-            order = np.argsort(codes)
-            selected = np.zeros(len(problem.xs), dtype=bool)
-            selected[order[np.searchsorted(codes[order], code(fixed, kept))]] = True
-        selected, energy, _ = _search(
-            pool, problem, selected, energy, size, sweep, time_limit,
-            max_sweeps, callback,
+    size = window if window is not None else default_window(problem, field.shape, tile_size)
+    sweep = 0
+    if orientation_slack == 0:
+        selected, energy = _greedy(
+            problem.cost, problem.indptr, problem.neighbours,
+            problem.overlap, problem.weight,
         )
-    return problem.xs[selected], problem.ys[selected], problem.labels[selected]
+    else:
+        fixed = _build_problem(
+            field, data_costs, tile_size, orientations, smoothness_weight,
+            gap_weight, min_visibility, 0,
+        )
+        kept, energy = _greedy(
+            fixed.cost, fixed.indptr, fixed.neighbours, fixed.overlap,
+            fixed.weight,
+        )
+        kept, energy, sweep = _search(
+            pool, fixed, kept, energy, size, 0, time_limit, max_sweeps,
+            callback,
+        )
+        # Fixed candidates are joint candidates: carry the kept set over.
+        def code(p: _Problem, keep: np.ndarray | slice) -> np.ndarray:
+            return (
+                p.ys[keep].astype(np.int64) * field.shape[1] + p.xs[keep]
+            ) * orientations + p.labels[keep]
+
+        codes = code(problem, slice(None))
+        order = np.argsort(codes)
+        selected = np.zeros(len(problem.xs), dtype=bool)
+        selected[order[np.searchsorted(codes[order], code(fixed, kept))]] = True
+    selected, energy, sweep = _search(
+        pool, problem, selected, energy, size, sweep, time_limit,
+        max_sweeps, callback,
+    )
+    return _Search(problem, selected, float(energy), size, sweep)
 
 
 def _search(

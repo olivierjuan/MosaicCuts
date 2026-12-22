@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -39,19 +40,28 @@ class MosaicCutsConfig:
     min_tile_visibility: float = 0.5
     # Start each layer from an uncovered centre (False: any pixel, 2010).
     seed_from_uncovered: bool = True
-    # "lns": window MILP over the 2010 energy; "stitch": layers + cuts
-    # (required for stitching="2007").
-    placement: Literal["lns", "stitch"] = "lns"
-    # lns: labels phi* +- slack per centre (0: orientation field fixed).
+    # "lns": window MILP over the 2010 energy; "colgen": lns, then
+    # column generation with a proven lower bound (slow); "stitch":
+    # layers + cuts (required for stitching="2007").
+    placement: Literal["lns", "colgen", "stitch"] = "lns"
+    # lns/colgen: labels phi* +- slack per centre (0: field fixed).
     orientation_slack: int = 0
-    # lns: window side in pixels (None: about 200 candidate centres).
+    # lns/colgen: window side in pixels (None: automatic).
     lns_window: int | None = None
-    # lns: time limit per window solve, in seconds.
+    # lns/colgen: time limit per window solve, in seconds.
     lns_time_limit: float = 5.0
-    # lns: sweep cap; None stops when a sweep gains less than 0.01%.
+    # lns/colgen: sweep cap; None stops when a sweep gains < 0.01%.
     max_sweeps: int | None = None
-    # lns: solver threads (None: all CPUs).
+    # lns/colgen: solver threads (None: all CPUs).
     workers: int | None = None
+    # colgen: block side in pixels (None: the lns window).
+    colgen_block: int | None = None
+    # colgen: time limit per block pricing solve, in seconds.
+    colgen_pricing_time_limit: float = 20.0
+    # colgen: iteration cap (None: until bound and LP meet within 0.01%).
+    colgen_max_iterations: int | None = None
+    # colgen: time cap on the generation loop, in seconds.
+    colgen_max_time: float | None = None
 
 
 def main() -> None:
@@ -78,6 +88,10 @@ def main() -> None:
         lns_time_limit=config.lns_time_limit,
         max_sweeps=config.max_sweeps,
         workers=config.workers,
+        colgen_block=config.colgen_block,
+        colgen_pricing_time_limit=config.colgen_pricing_time_limit,
+        colgen_max_iterations=config.colgen_max_iterations,
+        colgen_max_time=config.colgen_max_time,
     )
     console = Console()
 
@@ -91,10 +105,14 @@ def main() -> None:
     result.save(config.output)
 
     if config.json:
-        print(
-            f'{{"output": "{config.output}", "tiles": {len(result.tiles)}, '
-            f'"width": {result.image.shape[1]}, "height": {result.image.shape[0]}}}'
-        )
+        print(json.dumps({
+            "output": str(config.output),
+            "tiles": len(result.tiles),
+            "width": result.image.shape[1],
+            "height": result.image.shape[0],
+            "energy": result.energy,
+            "lower_bound": result.lower_bound,
+        }))
         return
 
     table = Table(title="MosaicCuts")
@@ -103,4 +121,9 @@ def main() -> None:
     table.add_row("Tiles", str(len(result.tiles)))
     table.add_row("Orientations", str(config.orientations))
     table.add_row("Tile size", str(config.tile_size))
+    if result.energy is not None:
+        table.add_row("Energy", f"{result.energy:.6g}")
+    if result.lower_bound is not None:
+        gap = (result.energy - result.lower_bound) / max(abs(result.energy), 1e-12)
+        table.add_row("Lower bound", f"{result.lower_bound:.6g} (gap {gap:.3%})")
     console.print(table)

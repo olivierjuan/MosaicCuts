@@ -232,7 +232,7 @@ def test_grout_colour_is_used_when_no_tiles_exist(monkeypatch):
         tile_size=100,
         grout_colour=(40, 40, 40),
     )
-    result, tiles = engine._pack(
+    result, tiles, _, _ = engine._pack(
         image,
         np.zeros((12, 12), dtype=np.int32),
     )
