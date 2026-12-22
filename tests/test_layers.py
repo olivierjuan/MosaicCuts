@@ -29,14 +29,37 @@ def test_union_of_layer_centers_covers_all_pixels():
         tile_size=6,
         orientations=16,
         seed=3,
+        min_visibility=0.0,
     )
-
     centers = {
         (tile.center_y, tile.center_x)
         for layer in layers
         for tile in layer.tiles
     }
     assert len(centers) == 20 * 20
+
+
+def test_union_of_layer_centers_is_exactly_the_eligible_centres():
+    from mosaiccuts.tiles import eligible_centres
+
+    field = np.zeros((20, 20), dtype=np.int32)
+    field[:, 10:] = 5
+    layers = generate_mosaic_layers(
+        20,
+        20,
+        field,
+        tile_size=6,
+        orientations=16,
+        seed=3,
+    )
+    centers = {
+        (tile.center_y, tile.center_x)
+        for layer in layers
+        for tile in layer.tiles
+    }
+    eligible = eligible_centres(field, 6, 16, 0.5)
+    assert centers == set(zip(*np.nonzero(eligible)))
+    assert (0, 0) not in centers
 
 
 def test_uniform_first_layer_has_dense_tiling():

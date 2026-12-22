@@ -2,18 +2,19 @@ from __future__ import annotations
 
 import numpy as np
 
-from .tiles import get_tile_overlap_table
+from .tiles import (
+    close_pairs,
+    get_tile_overlap_table,
+    tile_arrays,
+    tile_index_map,
+)
 
 
-def _modular_angle_distance(
-    label_a: int,
-    label_b: int,
-    orientations: int,
-) -> float:
-    a = np.pi / 2.0 * label_a / orientations
-    b = np.pi / 2.0 * label_b / orientations
-    direct = abs(a - b)
-    return float(min(direct, np.pi / 2.0 - direct))
+def angle_distance_matrix(orientations: int) -> np.ndarray:
+    """|phi_a - phi_b| modulo pi/2 for every label pair (Eq. 9/16 V_pq)."""
+    angles = np.pi / 2.0 * np.arange(orientations) / orientations
+    direct = np.abs(angles[:, None] - angles[None, :])
+    return np.minimum(direct, np.pi / 2.0 - direct)
 
 
 def mosaic_energy(
@@ -24,37 +25,53 @@ def mosaic_energy(
     smoothness_weight: float,
     gap_weight: float = 1.0,
 ) -> float:
+    """Exact energy of a kept-tile set, up to a constant.
+
+    Returns ``sum(D_p(phi*_p) - gap_weight) + sum V_pq`` over kept tiles
+    (``inf`` on overlap), i.e. the Eq. (12) energy over any fixed union
+    ``S`` of candidate centres minus ``gap_weight * |S|``. The offset is
+    constant when comparing two subsets of the same ``S`` (the
+    stitching acceptance test), so ordering is preserved; do not
+    compare values computed over different unions.
+    """
     if not tiles:
         return 0.0
 
-    overlap_table = get_tile_overlap_table(tile_size, orientations)
-    threshold = np.sqrt(2.0) * tile_size
-
-    keys = [(tile.center_x, tile.center_y, tile.orientation) for tile in tiles]
-
-    energy = 0.0
-    for key in keys:
-        x, y, label = key
-        data = data_costs[y, x, label]
-        energy += float(data) - gap_weight
-
-    for i, key_a in enumerate(keys):
-        x_a, y_a, label_a = key_a
-        for key_b in keys[i + 1 :]:
-            x_b, y_b, label_b = key_b
-            dx = x_b - x_a
-            dy = y_b - y_a
-            if dx * dx + dy * dy > threshold * threshold:
-                continue
-            if overlap_table.overlaps(dx, dy, label_a, label_b):
-                return float("inf")
-            energy += (
-                smoothness_weight
-                * _modular_angle_distance(
-                    label_a,
-                    label_b,
-                    orientations,
-                )
-            )
-
+    xs, ys, labels = tile_arrays(tiles)
+    energy = float(
+        np.sum(data_costs[ys, xs, labels].astype(np.float64) - gap_weight)
+    )
+    i, j = close_pairs(xs, ys, None, None, tile_size)
+    table = get_tile_overlap_table(tile_size, orientations)
+    if np.any(
+        table.overlap_areas(
+            xs[j] - xs[i], ys[j] - ys[i], labels[i], labels[j]
+        )
+    ):
+        return float("inf")
+    distances = angle_distance_matrix(orientations)
+    energy += smoothness_weight * float(distances[labels[i], labels[j]].sum())
     return float(energy)
+
+
+def gap_energy(
+    tiles,
+    gradient: np.ndarray,
+    tile_size: int,
+    orientations: int,
+    edge_weight: float = 0.015,
+) -> float:
+    """2007 acceptance energy, Eq. (12): |G(R)| + w_g * sum_t |g_t|.
+
+    G(R) is the set of image pixels covered by no tile of R and |g_t|
+    the Sobel magnitudes summed over T_t (``inf`` on overlap).
+    """
+    height, width = gradient.shape
+    index, overlap = tile_index_map(
+        height, width, *tile_arrays(tiles), tile_size, orientations
+    )
+    if overlap:
+        return float("inf")
+    covered = index >= 0
+    gaps = covered.size - int(np.count_nonzero(covered))
+    return float(gaps + edge_weight * float(gradient[covered].sum()))

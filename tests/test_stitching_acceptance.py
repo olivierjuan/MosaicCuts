@@ -73,11 +73,57 @@ def test_max_iterations_counts_stitchings_not_passes(monkeypatch):
         orientations=16,
         seed=1,
         max_iterations=2,
+        placement="stitch",
     )
     engine._pack(image, field)
 
     assert len(calls) == 2
     assert len(energy_calls) == 3
+
+
+def test_stitch_callback_reports_passes_and_current_energy(monkeypatch):
+    import mosaiccuts.pipeline as pipeline_module
+
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    field = np.zeros((20, 20), dtype=np.int32)
+    occupied = np.zeros((20, 20), dtype=bool)
+    layers = [
+        MosaicLayer((Tile(4, 4, 0, (0.0, 0.0, 0.0)),), occupied),
+        MosaicLayer((Tile(12, 12, 0, (0.0, 0.0, 0.0)),), occupied),
+    ]
+    monkeypatch.setattr(
+        pipeline_module,
+        "generate_mosaic_layers",
+        lambda *args, **kwargs: layers,
+    )
+
+    def fake_stitch(vc, vi, *args, **kwargs):
+        return MosaicLayer(tuple(dict.fromkeys(vc.tiles + vi.tiles)), occupied)
+
+    monkeypatch.setattr(pipeline_module, "stitch_mosaic_layers", fake_stitch)
+    monkeypatch.setattr(
+        pipeline_module,
+        "mosaic_energy",
+        lambda tiles, *args, **kwargs: -float(len(tiles)),
+    )
+    calls = []
+    engine = MosaicCuts(
+        tile_size=4, orientations=16, seed=1, placement="stitch"
+    )
+    engine._pack(
+        image,
+        field,
+        np.zeros((20, 20, 16), dtype=np.float32),
+        stitch_callback=lambda *args: calls.append(args),
+    )
+
+    # Pass 1 merges the two layers (energy -2); pass 2 finds nothing
+    # better and ends the loop. Attempt 0 opens each pass.
+    assert [call[0] for call in calls] == [0, 0, 0, 1, 1, 1]
+    assert [call[1] for call in calls] == [0, 1, 2, 0, 1, 2]
+    assert all(call[2] == 2 for call in calls)
+    assert calls[3][3] == -2.0 and calls[-1][3] == -2.0
+    assert calls[2][4] == 1 and calls[-1][4] == 0
 
 
 def test_gap_weight_is_configurable():
@@ -86,6 +132,13 @@ def test_gap_weight_is_configurable():
         gap_weight=3.5,
     )
     assert engine.gap_weight == 3.5
+
+
+def test_gap_weight_defaults_to_paper_literal():
+    # Paper Eq. (4)/(15): gap coefficient is 1.0. The engine must
+    # use it by default, not an image-dependent rescaling.
+    engine = MosaicCuts(tile_size=4, orientations=16, seed=1)
+    assert engine.gap_weight == 1.0
 
 
 def test_stitch_loop_accepts_only_strictly_lower_energy(monkeypatch):
@@ -137,6 +190,7 @@ def test_stitch_loop_accepts_only_strictly_lower_energy(monkeypatch):
         orientations=16,
         seed=1,
         max_iterations=3,
+        placement="stitch",
     )
     _, tiles = engine._pack(image, field)
 

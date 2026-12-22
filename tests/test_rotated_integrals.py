@@ -66,6 +66,47 @@ def test_rotated_integral_avoidance_within_five_percent():
             )
 
 
+def test_compute_data_costs_sat_matches_numba_interior():
+    # Regression: the SAT path used 2*round(half)-wide boxes and black-filled
+    # rotated borders, giving correlation ~0.16 with the Numba costs.
+    # Centres at least tSize+4 from the border (outer B_i regions fully
+    # in-image) must agree closely. Border handling is approximate:
+    # both paths skip sides with no in-image samples.
+    from mosaiccuts.orientation import compute_data_costs
+
+    rng = np.random.default_rng(0)
+    base = (rng.random((48, 48, 3)) * 255).astype(np.float32)
+    smooth = np.stack(
+        [ndimage.gaussian_filter(base[..., c], 2.0) for c in range(3)],
+        axis=-1,
+    )
+    from mosaiccuts.image import unit_gradient
+
+    gradient = unit_gradient(smooth)
+    reference = compute_data_costs(
+        smooth, gradient, 8, 16, -50.0, 20.0, method="numba"
+    )
+    sat = compute_data_costs(
+        smooth, gradient, 8, 16, -50.0, 20.0, method="sat"
+    )
+    interior = (slice(12, -12), slice(12, -12))
+    corr = np.corrcoef(reference[interior].ravel(), sat[interior].ravel())[0, 1]
+    assert corr > 0.9
+    assert float(np.max(np.abs(reference[interior] - sat[interior]))) < 100.0
+
+
+def test_rotated_integral_asymmetric_blob_tile_mean():
+    # Symmetric test fields cannot detect a rotation-sign error; an
+    # off-centre blob's tile mean must vary with angle like brute force.
+    yy, xx = np.mgrid[:48, :48]
+    gradient = 10.0 + 50.0 * np.exp(-(((xx - 30) ** 2 + (yy - 24) ** 2) / 18.0))
+    tables = RotatedIntegralTables(gradient, orientations=8)
+    for label in range(8):
+        py, px = tile_pixels(48, 48, 24, 24, 8, float(tables.angles[label]))
+        brute = float(gradient[py, px].mean())
+        assert abs(tables.tile_mean(24, 24, label, 8) - brute) / brute <= 0.10
+
+
 def test_compute_data_costs_sat_matches_uniform():
     image = np.full((20, 20, 3), 127, dtype=np.uint8)
     gradient = np.ones((20, 20), dtype=np.float32)
@@ -79,5 +120,35 @@ def test_compute_data_costs_sat_matches_uniform():
     )
 
     assert costs.shape == (20, 20, 4)
-    expected = 20.0 * 1.0 * (8 * 8)
-    np.testing.assert_allclose(costs[10, 10], expected, rtol=1e-5)
+    # Uniform image: alignment contrast is 0 everywhere. D_avoid is
+    # the literal Eq. (7) sum, so label 0 costs exactly 20 * 8^2.
+    assert costs[10, 10, 0] == 20.0 * 8 * 8
+    # Rotated SAT boxes sample the resampled frame, so their pixel
+    # counts differ from the brute-force tile by up to 3 pixels.
+    for label in range(4):
+        angle = np.pi / 2.0 * label / 4
+        py, _ = tile_pixels(20, 20, 10, 10, 8, float(angle))
+        assert abs(costs[10, 10, label] / 20.0 - py.size) <= 4
+
+
+def test_data_costs_zero_on_flat_image_at_corners():
+    # Regression: SAT and the pure-Python fallback used to contrast
+    # against a black zero-fill for regions outside the image,
+    # giving a large spurious alignment cost at corners. All three
+    # paths (numba, sat, fallback) must give 0 on a flat image.
+    from mosaiccuts.image import unit_gradient
+    from mosaiccuts.orientation import (
+        compute_data_costs,
+        edge_alignment_score,
+    )
+
+    image = np.full((12, 12, 3), 200.0, dtype=np.float32)
+    gradient = unit_gradient(image)
+    for method in ("numba", "sat"):
+        costs = compute_data_costs(
+            image, gradient, 8, 4, -50.0, 20.0, method=method
+        )
+        assert costs[0, 0].tolist() == [0.0] * 4
+        assert costs[6, 6].tolist() == [0.0] * 4
+    assert edge_alignment_score(image, 0, 0, 0.0, 8) == 0.0
+    assert edge_alignment_score(image, 6, 6, 0.0, 8) == 0.0

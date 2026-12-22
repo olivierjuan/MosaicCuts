@@ -117,3 +117,51 @@ def test_stitching_result_uses_only_current_or_incoming_tiles():
 
     allowed = {current_tile, incoming_tile}
     assert all(tile in allowed for tile in result.tiles)
+
+
+def _fig3_layers():
+    # s in Mc covers columns [6, 14); r1, r2 in M cover [2, 10) and
+    # [10, 18). Each r overlaps s on 4 columns; r1 and r2 are disjoint.
+    occupied = np.zeros((24, 24), dtype=bool)
+    s = Tile(10, 10, 0, (0.0, 0.0, 0.0))
+    r1 = Tile(6, 10, 0, (0.0, 0.0, 0.0))
+    r2 = Tile(14, 10, 0, (0.0, 0.0, 0.0))
+    return (
+        MosaicLayer((s,), occupied),
+        MosaicLayer((r1, r2), occupied.copy()),
+        s,
+        r1,
+        r2,
+    )
+
+
+def test_stitching_2007_minimises_gap_area():
+    from mosaiccuts.stitching import stitch_mosaic_layers_2007
+
+    current, incoming, s, r1, r2 = _fig3_layers()
+    result = stitch_mosaic_layers_2007(
+        current, incoming, 24, 24, 8, 16,
+        gradient=np.zeros((24, 24), dtype=np.float32),
+    )
+
+    # Keeping s leaves 64 gap pixels; keeping r1 and r2 leaves none.
+    assert set(result.tiles) == {r1, r2}
+
+
+def test_stitching_2007_edge_term_can_drop_every_tile():
+    from mosaiccuts.energy import gap_energy
+    from mosaiccuts.stitching import stitch_mosaic_layers_2007
+
+    current, incoming, s, r1, r2 = _fig3_layers()
+    gradient = np.full((24, 24), 100.0, dtype=np.float32)
+    result = stitch_mosaic_layers_2007(
+        current, incoming, 24, 24, 8, 16, gradient=gradient,
+    )
+
+    # Each kept tile costs 0.015 * 100 * 64 = 96, more than its area:
+    # the empty stitching (128 gap pixels) beats keeping s (96 + 64).
+    assert result.tiles == ()
+    union = 24 * 24
+    assert gap_energy((), gradient, 8, 16) == union
+    assert gap_energy((r1, r2), gradient, 8, 16) == union - 128 + 192
+    assert gap_energy((s, r1), gradient, 8, 16) == float("inf")

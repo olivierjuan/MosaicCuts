@@ -23,7 +23,7 @@ Python construit les matrices de coûts puis transmet à C++ uniquement les donn
 Le dépôt contient les deux publications suivantes :
 
 - [Generating classic mosaics with graph cuts.pdf](Generating%20classic%20mosaics%20with%20graph%20cuts.pdf) : spécification principale de l'implémentation ;
-- [Simulating classic mosaics with graph cuts.pdf](Simulating%20classic%20mosaics%20with%20graph%20cuts.pdf) : référence pour la génération des couches candidates et leur assemblage.
+- [Simulating classic mosaics with graph cuts.pdf](Simulating%20classic%20mosaics%20with%20graph%20cuts.pdf) : papier préliminaire. L'implémentation suit la version 2010 par défaut ; le stitching 2007 (aire de joint + `wg`, Table 1) est disponible avec `stitching="2007"`. Le champ d'orientation utilise par défaut le voisinage 4-connexe du papier 2007 (`orientation_neighborhood="grid4"`) ; le disque `sqrt(2)*tSize` du papier 2010 (`"paper"`) compte environ `pi*tSize²` voisins par pixel et reste disponible, beaucoup plus lent.
 
 La feuille de route détaillée se trouve dans [ROADMAP.md](ROADMAP.md).
 
@@ -43,7 +43,22 @@ L'énergie combine :
 
 Cette étape est optimisée par alpha-expansion avec GCoptimization.
 
-### 2. Génération des couches candidates
+### 2. Placement direct des tuiles (par défaut, `placement="lns"`)
+
+Par défaut, les tuiles sont placées sans couches ni stitching : on minimise directement l'énergie 2010 (éqs. 15/16) sur les candidats (centre, orientation), soit les centres où `D_p(phi*_p) < gap_weight` et dont au moins `min_tile_visibility` de la tuile est dans l'image.
+
+- départ : remplissage glouton, candidats les moins coûteux d'abord ;
+- recherche à grand voisinage : l'image est découpée en fenêtres carrées ; les candidats centrés dans une fenêtre sont réoptimisés exactement par un PLNE (HiGHS via `scipy.optimize.milp`), le reste étant fixé ; une fenêtre ne garde jamais une solution moins bonne ;
+- les fenêtres de même couleur d'un damier 2×2 n'interagissent pas et sont résolues en parallèle ; chaque passe décale la grille d'une demi-fenêtre ;
+- arrêt quand une passe gagne moins de 0,01 % de l'énergie (ou après `max_sweeps` passes) ;
+- taille de fenêtre par défaut : environ 200 centres candidats par fenêtre (`lns_window` pour la fixer), `lns_time_limit` secondes au plus par fenêtre ;
+- `orientation_slack=K` autorise les labels `phi*_p ± K` (placement et orientation conjoints) ; la recherche part du résultat à champ fixé et ne peut donc pas faire pire.
+
+Sur `starry_1` (867×691, 32 orientations, énergie 2010), le placement direct atteint une énergie plus basse que couches + stitching, beaucoup plus vite : -1 131 263 en 74 s contre -1 127 075 en 270 s avec `tile_size=9`, et -400 593 en 42 s contre -394 468 en 1631 s avec `tile_size=30` (placement seul, hors champ d'orientation).
+
+`placement="stitch"` conserve les étapes 3 et 4 ci-dessous (couches + stitching du papier), obligatoires pour `stitching="2007"`.
+
+### 3. Génération des couches candidates (`placement="stitch"`)
 
 Une tuile candidate est associée à chaque emplacement potentiel. Ces tuiles sont réparties dans plusieurs couches qui peuvent partager des centres :
 
@@ -53,7 +68,7 @@ Une tuile candidate est associée à chaque emplacement potentiel. Ces tuiles so
 
 Cette étape fournit plusieurs assemblages locaux imparfaits qui serviront de candidats.
 
-### 3. Assemblage des couches
+### 4. Assemblage des couches (`placement="stitch"`)
 
 Les couches sont combinées progressivement dans une solution courante.
 
@@ -96,6 +111,7 @@ MosaicCuts/
 │   ├── image.py
 │   ├── tiles.py
 │   ├── orientation.py
+│   ├── placement.py
 │   ├── layers.py
 │   └── stitching.py
 ├── native/
@@ -120,7 +136,13 @@ result = MosaicCuts(
     alignment_weight=-50,
     avoidance_weight=20,
     smoothness_weight=20,
-    stitching_weight=0.015,
+    gap_weight=1.0,  # coefficient littéral des éqs. 4/15
+    stitching="2010",  # ou "2007" (Table 1 du papier 2007, edge_weight=0.015)
+    orientation_neighborhood="grid4",  # 2007, ou "paper" : disque sqrt(2)*tSize (2010)
+    min_tile_visibility=0.5,  # part minimale de la tuile dans l'image
+    seed_from_uncovered=True,  # False : pixel de départ tiré dans tout P (2010 §6.2.1)
+    placement="lns",  # ou "stitch" : couches + stitching (requis pour stitching="2007")
+    orientation_slack=0,  # lns : labels phi* ± K (0 : champ d'orientation fixé)
 ).render(image)
 
 result.save("mosaic.png")
@@ -174,12 +196,13 @@ Une première implémentation fonctionnelle est disponible :
 - champ d'orientation via GCoptimization et alpha-expansion ;
 - rasterisation Python des tuiles carrées orientées ;
 - packing Python sans chevauchement ;
-- génération de couches candidates disjointes ;
-- stitching des couches avec la liaison BK MaxFlow ;
+- génération de couches candidates selon §6.2.1 (couverture de tous les centres, couches non disjointes) ;
+- placement direct par recherche à grand voisinage (PLNE par fenêtre, HiGHS), par défaut ;
+- stitching des couches selon les éqs. 13–16 avec la liaison BK MaxFlow (`placement="stitch"`) ;
 - extension native nanobind ;
 - coûts orientés d'alignement et d'évitement ;
-- coûts exacts R/B accélérés par Numba ;
-- tables intégrales rotatives pour les régions R/B ;
+- coûts exacts R/B accélérés par Numba (chemin par défaut) ;
+- tables intégrales rotatives pour les régions R/B (repli `method="sat"` uniquement) ;
 - callback Python sur chaque passe alpha-expansion avec énergie courante ;
 - CLI Tyro avec affichage Rich ;
 - tests des solveurs, de la géométrie et du pipeline synthétique.

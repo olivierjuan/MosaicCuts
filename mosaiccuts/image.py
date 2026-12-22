@@ -23,20 +23,16 @@ def load_rgb(source: str | Path | np.ndarray) -> np.ndarray:
 
 
 def sobel_magnitude(rgb: np.ndarray) -> np.ndarray:
+    """Sobel magnitude of the intensity (Rec. 601 luminance) of ``rgb``.
+
+    The paper defines D_avoid through the gradient of the intensity
+    I(p) without fixing a colour-to-intensity map; luminance is the
+    choice used here. D_align, by contrast, uses the RGB colour vector.
+    """
     gray = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
     gx = ndimage.sobel(gray, axis=1)
     gy = ndimage.sobel(gray, axis=0)
     return np.hypot(gx, gy).astype(np.float32)
-
-
-def normalized_gradient(rgb: np.ndarray) -> np.ndarray:
-    """Return Sobel magnitude normalized to [0,1] for data costs."""
-    normalization = 4.0 * 255.0 * np.sqrt(2.0)
-    return np.clip(
-        sobel_magnitude(rgb) / normalization,
-        0.0,
-        1.0,
-    ).astype(np.float32)
 
 
 def unit_gradient(rgb: np.ndarray) -> np.ndarray:

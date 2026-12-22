@@ -278,9 +278,13 @@ Les couches doivent satisfaire :
 
 Le nombre initial de couches sera configurable. La génération devra supporter des graines aléatoires pour reproduire les résultats.
 
+Bord de l'image : aucun des deux papiers ne le traite. Un centre n'est candidat que si au moins `min_tile_visibility` (défaut `0.5`) de l'aire de sa tuile tombe dans l'image ; `0` accepte toute tuile rognée, `1` seulement les tuiles entièrement intérieures. L'union des couches couvre exactement ces centres.
+
+Pixel de départ : le papier 2010 (§6.2.1) tire `s` uniformément dans tous les pixels. Par défaut (`seed_from_uncovered=True`), `s` est tiré parmi les centres qu'aucune couche ne couvre encore, ce qui réduit le nombre de couches d'environ un quart ; `seed_from_uncovered=False` rétablit le tirage du papier.
+
 ## Phase 5 : stitching des couches - variante optionnelle
 
-Cette phase utilise l'approche du papier précédent et n'est pas obligatoire pour le premier jalon. Elle pourra être ajoutée après validation de la formulation directe.
+Cette phase utilise l'approche du papier précédent (2007, Table 1, éqs. 9-12). Elle est disponible via `stitching="2007"` ; le défaut `stitching="2010"` reste les éqs. 15/16. La boucle d'acceptation est commune aux deux variantes.
 
 Commencer avec une couche aléatoire comme solution courante `M_current`.
 
@@ -292,6 +296,8 @@ Pour chaque itération :
 4. BK MaxFlow est appelé via nanobind pour couper le graphe.
 5. Python convertit la coupe en masque de visibilité.
 6. Conserver la nouvelle solution uniquement si elle améliore l'énergie globale calculée en Python.
+
+Arrêt (2010 §6.2.2) : quand un passage complet sur les couches n'apporte aucune amélioration. `max_iterations` (défaut `None`, sans limite) borne en plus le nombre de stitchings.
 
 Interface Python/C++ minimale :
 
@@ -310,22 +316,22 @@ Le label doit avoir une signification inversée selon la couche d'origine :
 
 ### Coût unaire
 
-Le coût unaire mesure :
-
-- l'aire recouverte exclusivement par la tuile ;
-- la somme des gradients contenus dans la tuile.
-
 ```text
-cost_unary =
-    exclusive_area +
-    wg * sum_gradient_magnitude(tile)
+D_s(conservée) = wg * sum_{p in T_s} |g(p)|
+D_s(retirée)   = A_s   (pixels de l'image couverts par s seule)
 ```
+
+`wg = 0.015` (`edge_weight`). `|g|` est le gradient de Sobel des intensités dans `[0, 1]`, le même que `D_avoid` ; le papier ne fixe pas cette échelle.
 
 ### Coût pairwise
 
-Si deux tuiles en recouvrement sont conservées simultanément, utiliser un coût infini pour garantir une solution sans chevauchement.
+Pour `s` dans `M_current` et `r` dans la nouvelle couche qui se chevauchent :
 
-Si les tuiles ne sont pas conservées simultanément, leur coût sera nul.
+- les deux conservées : coût infini (aucun chevauchement) ;
+- les deux retirées : `O_sr`, l'aire de leur intersection dans l'image ;
+- une seule conservée : `0`.
+
+Aucune arête entre tuiles disjointes : le stitching 2007 n'a pas de terme de lissage.
 
 ### Énergie réellement minimisée
 
@@ -365,7 +371,7 @@ result = MosaicCuts(
     alignment_weight=-50,
     avoidance_weight=20,
     smoothness_weight=20,
-    stitching_weight=0.015,
+    gap_weight=1.0,  # coefficient littéral des éqs. 4/15
 ).render(image)
 
 result.save("mosaic.png")

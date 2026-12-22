@@ -27,6 +27,32 @@ def test_synthetic_mosaic_has_no_overlap_and_valid_orientation():
     assert result.tiles
 
 
+def test_2007_stitching_mode_yields_disjoint_mostly_visible_tiles():
+    image = np.zeros((40, 40, 3), dtype=np.uint8)
+    image[:, 20:, 2] = 200
+
+    result = MosaicCuts(
+        tile_size=8,
+        orientations=8,
+        seed=4,
+        stitching="2007",
+        placement="stitch",
+        orientation_neighborhood="grid4",
+    ).render(image)
+
+    from mosaiccuts.tiles import get_tile_overlap_table
+
+    areas = get_tile_overlap_table(8, 8).areas
+    assert result.tiles
+    occupied = np.zeros((40, 40), dtype=bool)
+    for tile in result.tiles:
+        angle = np.pi / 2.0 * tile.orientation / 8
+        ys, xs = tile_pixels(40, 40, tile.center_x, tile.center_y, 8, angle)
+        assert ys.size >= 0.5 * areas[tile.orientation]
+        assert not np.any(occupied[ys, xs])
+        occupied[ys, xs] = True
+
+
 def test_mosaic_reproduces_with_same_seed():
     image = np.full((32, 32, 3), 127, dtype=np.uint8)
     first = MosaicCuts(tile_size=6, orientations=8, seed=5).render(image)
@@ -266,6 +292,7 @@ def test_pipeline_respects_max_layers(monkeypatch):
         seed=3,
         iterations=1,
         max_layers=3,
+        placement="stitch",
     )
     engine.render(image)
 

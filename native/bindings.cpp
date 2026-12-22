@@ -41,8 +41,11 @@ void setup_metric_smooth_costs(
                 std::llround(pairwise.data()[l1 * num_labels + l2] * cost_scale));
         }
     }
-    // Floyd-Warshall metric closure prevents integer rounding noise from
-    // violating the triangle inequality V(a, b) <= V(a, c) + V(c, b).
+    // Metric closure: the Eq. (9) distance is already a metric, but
+    // rounding to int (x100) can break the triangle inequality by 1
+    // unit, which GCO rejects as non-submodular. The closure only
+    // lowers such entries by that rounding unit; it does not change
+    // the paper's pairwise values beyond integer rounding.
     for (std::size_t k = 0; k < num_labels; ++k) {
         for (std::size_t i = 0; i < num_labels; ++i) {
             for (std::size_t j = 0; j < num_labels; ++j) {
