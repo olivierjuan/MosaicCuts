@@ -27,6 +27,8 @@ Le dépôt contient les deux publications suivantes :
 
 La feuille de route détaillée se trouve dans [ROADMAP.md](ROADMAP.md).
 
+Une spécification distillée pour agents est disponible dans [CLAUDE_DISTILLATION.md](CLAUDE_DISTILLATION.md).
+
 ## Principe de l'algorithme
 
 Le pipeline est divisé en trois étapes principales.
