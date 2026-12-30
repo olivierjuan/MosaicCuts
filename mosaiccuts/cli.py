@@ -23,6 +23,7 @@ class MosaicCutsConfig:
     json: bool = False
     gif: Path | None = None
     gif_duration: int = 100
+    gif_expansions: Path | None = None
     max_iterations: int | None = None
     gap_weight: float = 1.0
     max_layers: int | None = None
@@ -49,11 +50,23 @@ def main() -> None:
     result = engine.render(
         config.input,
         progress=not config.json,
-        capture_expansions=config.gif is not None,
+        capture_expansions=(
+            config.gif is not None or config.gif_expansions is not None
+        ),
         gif_path=config.gif,
         gif_duration_ms=config.gif_duration,
     )
     result.save(config.output)
+    if config.gif is not None:
+        result.save_stitching_gif(
+            config.gif,
+            duration_ms=config.gif_duration,
+        )
+    if config.gif_expansions is not None:
+        result.save_expansion_gif(
+            config.gif_expansions,
+            duration_ms=config.gif_duration,
+        )
 
     if config.json:
         print(

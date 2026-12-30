@@ -37,6 +37,7 @@ class MosaicResult:
     orientation_field: np.ndarray
     tiles: tuple[Tile, ...]
     expansion_frames: tuple[np.ndarray, ...] = ()
+    stitching_frames: tuple[np.ndarray, ...] = ()
 
     def save(self, path: str | Path) -> None:
         Image.fromarray(np.clip(self.image, 0, 255).astype(np.uint8), "RGB").save(path)
@@ -51,6 +52,25 @@ class MosaicResult:
         images = [
             Image.fromarray(frame.astype(np.uint8), "RGB")
             for frame in self.expansion_frames
+        ]
+        images[0].save(
+            path,
+            save_all=True,
+            append_images=images[1:],
+            duration=duration_ms,
+            loop=0,
+        )
+
+    def save_stitching_gif(
+        self,
+        path: str | Path,
+        duration_ms: int = 100,
+    ) -> None:
+        if not self.stitching_frames:
+            raise ValueError("no stitching frames captured")
+        images = [
+            Image.fromarray(frame.astype(np.uint8), "RGB")
+            for frame in self.stitching_frames
         ]
         images[0].save(
             path,
@@ -105,6 +125,7 @@ class MosaicCuts:
         image = load_rgb(source)
         height, width = image.shape[:2]
         expansion_frames: list[np.ndarray] = []
+        stitching_frames: list[np.ndarray] = []
 
         if progress:
             with Progress() as progress_bar:
@@ -178,7 +199,13 @@ class MosaicCuts:
                     orientation_neighborhood=self.orientation_neighborhood,
                 )
                 progress_bar.advance(task)
-                mosaic, tiles = self._pack(image, field, data_costs)
+                mosaic, tiles = self._pack(
+                    image,
+                    field,
+                    data_costs,
+                    capture_stitching=capture_expansions,
+                    stitching_frames=stitching_frames,
+                )
                 progress_bar.advance(task)
                 coverage = sum(
                     len(tile_pixels(
@@ -232,20 +259,21 @@ class MosaicCuts:
                 data_costs=data_costs,
                 orientation_neighborhood=self.orientation_neighborhood,
             )
-            mosaic, tiles = self._pack(image, field, data_costs)
+            mosaic, tiles = self._pack(
+                image,
+                field,
+                data_costs,
+                capture_stitching=capture_expansions,
+                stitching_frames=stitching_frames,
+            )
 
         result = MosaicResult(
             mosaic,
             field,
             tiles,
             tuple(expansion_frames),
+            tuple(stitching_frames),
         )
-        if gif_path is not None:
-            if not expansion_frames:
-                raise ValueError(
-                    "capture_expansions must be enabled when gif_path is provided"
-                )
-            result.save_expansion_gif(gif_path, gif_duration_ms)
         return result
 
     def _pack(
@@ -253,6 +281,8 @@ class MosaicCuts:
         image: np.ndarray,
         field: np.ndarray,
         data_costs: np.ndarray | None = None,
+        capture_stitching: bool = False,
+        stitching_frames: list[np.ndarray] | None = None,
     ) -> tuple[np.ndarray, tuple[Tile, ...]]:
         height, width = image.shape[:2]
         if data_costs is None:
@@ -327,6 +357,36 @@ class MosaicCuts:
                     current = candidate
                     current_energy = candidate_energy
                     improved = True
+                    if capture_stitching:
+                        frame = np.empty_like(image)
+                        frame[:] = np.asarray(
+                            self.grout_colour,
+                            dtype=np.float32,
+                        )
+                        occupied_frame = np.zeros(
+                            (height, width),
+                            dtype=bool,
+                        )
+                        for tile in current.tiles:
+                            angle = np.pi / 2.0 * tile.orientation / self.orientations
+                            py, px = tile_pixels(
+                                height,
+                                width,
+                                tile.center_x,
+                                tile.center_y,
+                                self.tile_size,
+                                angle,
+                            )
+                            if np.any(occupied_frame[py, px]):
+                                continue
+                            occupied_frame[py, px] = True
+                            pixels = image[py, px]
+                            if pixels.size:
+                                frame[py, px] = pixels.mean(axis=0)
+                        if stitching_frames is not None:
+                            stitching_frames.append(
+                                np.clip(frame, 0, 255).astype(np.uint8)
+                            )
             if not improved:
                 break
 

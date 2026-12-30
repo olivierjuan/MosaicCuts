@@ -222,6 +222,18 @@ python -m mosaiccuts \
   --gif-duration 100
 ```
 
+Ce GIF représente par défaut les mosaïques successives obtenues après chaque amélioration de stitching.
+
+Pour capturer séparément les champs d'orientation après chaque alpha-expansion :
+
+```bash
+python -m mosaiccuts \
+  --input image.jpg \
+  --output mosaic.png \
+  --gif stitching.gif \
+  --gif-expansions expansion.gif
+```
+
 Benchmark reproductible :
 
 ```bash

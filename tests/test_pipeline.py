@@ -88,6 +88,30 @@ def test_expansion_capture_and_gif():
         assert gif_path.stat().st_size > 0
 
 
+def test_stitching_capture_and_gif():
+    image = np.zeros((24, 24, 3), dtype=np.uint8)
+    image[:, 12:, :] = 200
+    result = MosaicCuts(
+        tile_size=6,
+        orientations=8,
+        iterations=1,
+        seed=3,
+        max_iterations=4,
+    ).render(
+        image,
+        capture_expansions=True,
+    )
+
+    assert all(frame.shape == image.shape for frame in result.stitching_frames)
+
+    with tempfile.TemporaryDirectory() as directory:
+        gif_path = Path(directory) / "stitching.gif"
+        result.save_stitching_gif(gif_path, duration_ms=20)
+        if result.stitching_frames:
+            assert gif_path.exists()
+            assert gif_path.stat().st_size > 0
+
+
 def test_unit_gradient_uses_unit_intensities():
     from mosaiccuts.image import unit_gradient
 
