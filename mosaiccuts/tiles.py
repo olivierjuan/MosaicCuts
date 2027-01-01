@@ -280,6 +280,24 @@ class TileOverlapTable:
             prefix[r1, c1] - prefix[r0, c1] - prefix[r1, c0] + prefix[r0, c0]
         )
 
+    def overlaps_many(
+        self,
+        dx: np.ndarray,
+        dy: np.ndarray,
+        label_a: np.ndarray,
+        label_b: np.ndarray,
+    ) -> np.ndarray:
+        """Vectorised ``overlaps`` for pairs already within ``threshold``.
+
+        Every ``(dx, dy)`` must satisfy ``|dx|``, ``|dy|`` <= ``max_dist``.
+        """
+        return self.overlap_areas(
+            np.asarray(dx, dtype=np.int64),
+            np.asarray(dy, dtype=np.int64),
+            np.asarray(label_a, dtype=np.int64),
+            np.asarray(label_b, dtype=np.int64),
+        ) > 0
+
 
 @functools.lru_cache(maxsize=16)
 def get_tile_overlap_table(

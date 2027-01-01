@@ -75,3 +75,28 @@ def gap_energy(
     covered = index >= 0
     gaps = covered.size - int(np.count_nonzero(covered))
     return float(gaps + edge_weight * float(gradient[covered].sum()))
+
+
+def gap_energy_2007(
+    tiles,
+    height: int,
+    width: int,
+    tile_size: int,
+    orientations: int,
+    gradient: np.ndarray,
+    gradient_weight: float = 1.0,
+) -> float:
+    """Eq. (12) of Liu, Veksler, Juan (2007): ``|G(R)| + wg * sum |g_t|``.
+
+    ``G(R)`` is the set of image pixels covered by no tile and ``|g_t|`` the
+    sum of the gradient magnitude over the pixels of tile ``t``. Returns
+    ``inf`` if two tiles overlap.
+    """
+    index, overlap = tile_index_map(
+        height, width, *tile_arrays(tiles), tile_size, orientations
+    )
+    if overlap:
+        return float("inf")
+    covered = index >= 0
+    gaps = height * width - int(np.count_nonzero(covered))
+    return float(gaps + gradient_weight * float(gradient[covered].sum()))

@@ -20,6 +20,7 @@ def _oriented_region_mean(
     strict_v0: bool = False,
     strict_v1: bool = False,
 ) -> np.ndarray | None:
+    """Mean colour of a rotated box, or None if it misses the image."""
     height, width = image.shape[:2]
     # The rotated rectangle reaches its farthest corner, not max(|u|, |v|).
     radius = int(np.ceil(np.hypot(
@@ -107,6 +108,11 @@ def edge_alignment_score(
         return 0.0
     contrast = max(contrasts)
     return contrast * (tile_size * tile_size / 2.0)
+
+
+def modular_angle_distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    delta = np.abs(a[..., None] - b[None, ...])
+    return np.minimum(delta, np.pi / 2.0 - delta)
 
 
 if njit is not None:
@@ -276,6 +282,33 @@ def get_orientation_paper_offsets(tile_size: int) -> list[tuple[int, int]]:
     return offsets
 
 
+def get_orientation_ring_offsets(
+    tile_size: int,
+    directions: int = 16,
+    radii: list[int] | None = None,
+) -> list[tuple[int, int]]:
+    if radii is None:
+        radii = [int(round(0.5 * (1.0 + np.sqrt(2.0)) * tile_size))]
+
+    threshold_min = float(tile_size)
+    threshold_max = np.sqrt(2.0) * tile_size
+
+    unique_offsets: set[tuple[int, int]] = set()
+    for r in radii:
+        for k in range(directions):
+            theta = k * np.pi / directions
+            dy = int(round(r * np.sin(theta)))
+            dx = int(round(r * np.cos(theta)))
+            if dy == 0 and dx == 0:
+                continue
+            if dy < 0 or (dy == 0 and dx < 0):
+                dy, dx = -dy, -dx
+            norm = np.hypot(dy, dx)
+            if threshold_min <= norm <= threshold_max:
+                unique_offsets.add((dy, dx))
+    return sorted(unique_offsets)
+
+
 def _build_neighbor_pairs_from_offsets(
     height: int,
     width: int,
@@ -307,19 +340,39 @@ def build_orientation_neighbors(
     height: int,
     width: int,
     tile_size: int,
-    neighborhood: Literal["paper", "grid4"] = "paper",
+    neighborhood: Literal["paper", "grid4", "ring", "grid"] = "paper",
 ) -> np.ndarray:
     """Orientation neighbourhood N as (p, q) pairs, each pair once.
 
     "paper": Euclidean disk dist <= sqrt(2)*tSize (2010 §5.2).
-    "grid4": 4-connected pixel grid (2007 paper).
+    "grid4": 4-connected pixel grid, unscaled (paper 2007).
+    "grid": 4-connected pixel grid with the T11 smoothness scaling.
+    "ring": sparse ring in [tSize, sqrt(2)*tSize].
     """
     if neighborhood == "grid4":
         offsets = GRID4_OFFSETS
+    elif neighborhood == "grid":
+        offsets = GRID4_OFFSETS
     elif neighborhood == "paper":
         offsets = get_orientation_paper_offsets(tile_size)
+    elif neighborhood == "ring":
+        offsets = get_orientation_ring_offsets(tile_size)
     else:
-        raise ValueError("orientation neighborhood must be 'paper' or 'grid4'")
+        raise ValueError(
+            "orientation neighborhood must be 'paper', 'grid4', 'ring' or 'grid'"
+        )
+    return _build_neighbor_pairs_from_offsets(height, width, offsets)
+
+
+def build_orientation_neighbors_sparse(
+    height: int,
+    width: int,
+    tile_size: int,
+    directions: int = 16,
+    radii: list[int] | None = None,
+) -> np.ndarray:
+    """Build sparse orientation neighborhood in ring [tSize, sqrt(2)*tSize]."""
+    offsets = get_orientation_ring_offsets(tile_size, directions, radii)
     return _build_neighbor_pairs_from_offsets(height, width, offsets)
 
 
@@ -413,7 +466,9 @@ def build_orientation_field(
     callback=None,
     capture_callback=None,
     data_costs: np.ndarray | None = None,
-    orientation_neighborhood: Literal["paper", "grid4"] = "grid4",
+    orientation_neighborhood: Literal[
+        "paper", "grid4", "ring", "grid"
+    ] = "grid4",
 ) -> np.ndarray:
     """Compute the optimal orientation field phi* using alpha-expansion (§6.1).
 
@@ -421,9 +476,10 @@ def build_orientation_field(
     - iterations: alpha-expansion passes; -1 (default) runs until
       convergence, as in the GCO default. The paper does not fix a count.
     - orientation_neighborhood: "grid4" (default) the 4-connected grid
-      of the 2007 paper; "paper" the dense Euclidean disk
+      of the 2007 paper, unscaled; "paper" the dense Euclidean disk
       dist <= sqrt(2)*tSize (2010 §5.2), about pi*tSize^2 neighbours per
-      pixel and far slower. Both use the same V_pq.
+      pixel and far slower; "ring" the sparse ring with n_paper/n_ring
+      scaling; "grid" the 4-connected grid with T11 scaling.
     """
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
@@ -452,10 +508,42 @@ def build_orientation_field(
         )
     )
 
-    pairwise = build_pairwise_costs(orientations, smoothness_weight)
-    neighbor_array = build_orientation_neighbors(
-        height, width, tile_size, orientation_neighborhood
-    )
+    if orientation_neighborhood == "ring":
+        paper_offsets = get_orientation_paper_offsets(tile_size)
+        ring_offsets = get_orientation_ring_offsets(tile_size)
+        scale = len(paper_offsets) / max(1, len(ring_offsets))
+        pairwise = build_pairwise_costs(
+            orientations,
+            smoothness_weight * scale,
+        )
+        neighbor_array = build_orientation_neighbors_sparse(
+            height, width, tile_size
+        )
+    elif orientation_neighborhood == "grid":
+        scale = sum(
+            abs(dx) for _, dx in get_orientation_paper_offsets(tile_size)
+        )
+        pairwise = build_pairwise_costs(
+            orientations,
+            smoothness_weight * scale,
+        )
+        neighbor_array = _build_neighbor_pairs_from_offsets(
+            height, width, [(0, 1), (1, 0)]
+        )
+    elif orientation_neighborhood == "grid4":
+        pairwise = build_pairwise_costs(orientations, smoothness_weight)
+        neighbor_array = build_orientation_neighbors(
+            height, width, tile_size, "grid4"
+        )
+    elif orientation_neighborhood == "paper":
+        pairwise = build_pairwise_costs(orientations, smoothness_weight)
+        neighbor_array = build_orientation_neighbors(
+            height, width, tile_size, "paper"
+        )
+    else:
+        raise ValueError(
+            "orientation neighborhood must be 'paper', 'grid4', 'ring' or 'grid'"
+        )
 
     flat_unary = unary.reshape(height * width, orientations)
     if capture_callback is not None:

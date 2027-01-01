@@ -31,6 +31,7 @@ class MosaicLayer:
 def _greedy_layer(
     sy, sx, order_dy, order_dx, eligible, field,
     offsets_y, offsets_x, counts, pad, occupied, accepted,
+    used_centers, disjoint,
 ):
     # occupied is the image padded by ``pad`` on every side, so tiles are
     # tested unclipped, exactly as the overlap table compares them.
@@ -43,7 +44,11 @@ def _greedy_layer(
             continue
         # The centre pixel belongs to its own tile, so a covered centre
         # is rejected before scanning the tile.
-        if not eligible[y, x] or occupied[y + pad, x + pad]:
+        if (
+            not eligible[y, x]
+            or occupied[y + pad, x + pad]
+            or (disjoint and used_centers[y, x])
+        ):
             continue
         label = field[y, x]
         free = True
@@ -55,6 +60,7 @@ def _greedy_layer(
             continue
         for k in range(counts[label]):
             occupied[y + pad + offsets_y[label, k], x + pad + offsets_x[label, k]] = True
+        used_centers[y, x] = True
         accepted[count] = y * width + x
         count += 1
     return count
@@ -70,26 +76,35 @@ def generate_mosaic_layers(
     max_layers: int | None = None,
     seed_from_uncovered: bool = False,
     min_visibility: float = 0.5,
+    disjoint: bool = False,
     callback: Callable[[int, int, int], None] | None = None,
 ) -> list[MosaicLayer]:
-    # callback(layers, covered centres, eligible centres) runs before the
-    # first layer and after each one; generation ends when covered
-    # reaches eligible (or at max_layers).
-    # Only centres whose tile keeps at least ``min_visibility`` of its
-    # area inside the image can host a tile (see eligible_centres); the
-    # union of layers covers exactly those centres.
-    # Paper §6.2.1 picks the starting pixel s uniformly from all pixels P.
-    # Seeding from uncovered centres (seed_from_uncovered=True) is faster,
-    # but the literal choice can produce a layer with no new centre; the
-    # force_uncovered guard below then reseeds from uncovered centres so
-    # generation still terminates with full centre coverage.
+    """Build candidate mosaic layers.
+
+    Each layer starts at a seed pixel ``s`` and greedily places the
+    candidate tiles (centre ``p``, orientation ``field[p]``) in order of
+    increasing distance to ``s``, skipping any tile that would overlap.
+    Layers are built until every eligible centre has been used (or
+    ``max_layers`` layers have been built).
+
+    With ``disjoint=False`` (2010 paper, §6.2.1) a candidate tile may appear
+    in several layers. With ``disjoint=True`` (2007 paper, §3.3) every
+    candidate tile belongs to exactly one layer: centres already used by a
+    previous layer are skipped.
+
+    Only centres whose tile keeps at least ``min_visibility`` of its area
+    inside the image can host a tile (see ``eligible_centres``); the union
+    of layers covers exactly those centres. ``callback(layer_count,
+    covered_centres, eligible_centres)`` runs before the first layer and
+    after each layer.
+    """
     rng = np.random.default_rng(seed)
     eligible = eligible_centres(
         orientation_field, tile_size, orientations, min_visibility
     )
     eligible_count = int(np.count_nonzero(eligible))
     field = np.ascontiguousarray(orientation_field, dtype=np.int64)
-    covered = np.zeros((height, width), dtype=bool)
+    used_centers = np.zeros((height, width), dtype=bool)
     covered_count = 0
     layers: list[MosaicLayer] = []
     max_layers = max_layers if max_layers is not None else height * width
@@ -112,8 +127,8 @@ def generate_mosaic_layers(
     force_uncovered = False
     while covered_count < eligible_count:
         covered_before = covered_count
-        if seed_from_uncovered or force_uncovered:
-            uncovered = np.flatnonzero(eligible & ~covered)
+        if seed_from_uncovered or force_uncovered or disjoint:
+            uncovered = np.flatnonzero(eligible & ~used_centers)
             s = int(uncovered[int(rng.integers(len(uncovered)))])
         else:
             s = int(rng.integers(height * width))
@@ -123,14 +138,12 @@ def generate_mosaic_layers(
         count = _greedy_layer(
             sy, sx, order_dy, order_dx, eligible, field,
             table.offsets_y, table.offsets_x, table.areas, pad,
-            occupied, accepted,
+            occupied, accepted, used_centers, disjoint,
         )
         if count:
             flat = accepted[:count]
             ys, xs = np.divmod(flat, width)
             labels = field.ravel()[flat]
-            covered_count += int(np.count_nonzero(~covered.ravel()[flat]))
-            covered.ravel()[flat] = True
             tiles = tuple(
                 Tile(
                     center_x=x,
@@ -146,6 +159,7 @@ def generate_mosaic_layers(
                 tiles,
                 occupied[pad : pad + height, pad : pad + width].copy(),
             ))
+        covered_count = int(np.count_nonzero(used_centers))
         force_uncovered = covered_count == covered_before
         if callback is not None:
             callback(len(layers), covered_count, eligible_count)

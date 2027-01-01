@@ -165,3 +165,65 @@ def test_stitching_2007_edge_term_can_drop_every_tile():
     assert gap_energy((), gradient, 8, 16) == union
     assert gap_energy((r1, r2), gradient, 8, 16) == union - 128 + 192
     assert gap_energy((s, r1), gradient, 8, 16) == float("inf")
+
+
+def test_stitching_2007_is_optimal_by_brute_force():
+    """The cut reaches the minimum of Eq. (12) over the two layers' tiles."""
+    import itertools
+
+    from mosaiccuts.energy import gap_energy_2007
+    from mosaiccuts.stitching import stitch_mosaic_layers_2007
+
+    rng = np.random.default_rng(11)
+    for _ in range(12):
+        height, width = 14, 16
+        tile_size, orientations = int(rng.integers(4, 8)), int(rng.choice([2, 8]))
+        weight = float(rng.choice([0.0, 1.0, 3.0]))
+        gradient = rng.random((height, width)).astype(np.float32) * 4
+
+        def layer(count, share):
+            tiles, occupied = [], np.zeros((height, width), dtype=bool)
+            for _ in range(count):
+                if share and tiles and rng.random() < 0.4:
+                    tile = tiles[int(rng.integers(len(tiles)))]
+                else:
+                    tile = Tile(
+                        int(rng.integers(width)), int(rng.integers(height)),
+                        int(rng.integers(orientations)), (0.0, 0.0, 0.0),
+                    )
+                py, px = tile_pixels(
+                    height, width, tile.center_x, tile.center_y, tile_size,
+                    np.pi / 2.0 * tile.orientation / orientations,
+                )
+                if py.size == 0 or np.any(occupied[py, px]):
+                    continue
+                occupied[py, px] = True
+                tiles.append(tile)
+            return MosaicLayer(tuple(tiles), occupied)
+
+        current, incoming = layer(5, False), layer(5, True)
+        result = stitch_mosaic_layers_2007(
+            current, incoming, height, width, tile_size, orientations,
+            gradient, gradient_weight=weight,
+        )
+        energy = gap_energy_2007(
+            result.tiles, height, width, tile_size, orientations,
+            gradient, weight,
+        )
+        assert np.isfinite(energy)
+        assert len(set(result.tiles)) == len(result.tiles)
+
+        keys = {(t.center_x, t.center_y, t.orientation) for t in current.tiles}
+        incoming_only = [
+            t for t in dict.fromkeys(incoming.tiles)
+            if (t.center_x, t.center_y, t.orientation) not in keys
+        ]
+        best = np.inf
+        for kept in itertools.product([False, True], repeat=10):
+            subset = [t for t, k in zip(current.tiles, kept[:5]) if k]
+            subset += [t for t, k in zip(incoming_only, kept[5:]) if k]
+            best = min(best, gap_energy_2007(
+                subset, height, width, tile_size, orientations,
+                gradient, weight,
+            ))
+        assert energy <= best + 1e-6

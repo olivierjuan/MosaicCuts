@@ -1,6 +1,7 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Literal
 
 import numpy as np
 import colorsys
@@ -23,6 +24,8 @@ from .energy import gap_energy, mosaic_energy
 StitchCallback = Callable[[int, int, int, float, int], None]
 # (layers generated, centres covered, eligible centres).
 LayerCallback = Callable[[int, int, int], None]
+# (phase, done, total, info); phase is "layers" or "stitching".
+ProgressCallback = Callable[[str, int, int, str], None]
 
 
 def field_to_rgb(field: np.ndarray, orientations: int) -> np.ndarray:
@@ -45,6 +48,7 @@ class MosaicResult:
     orientation_field: np.ndarray
     tiles: tuple[Tile, ...]
     expansion_frames: tuple[np.ndarray, ...] = ()
+    stitching_frames: tuple[np.ndarray, ...] = ()
     # Energy minimised by the placement step: the 2010 energy, or the
     # 2007 Table 1 energy with stitching="2007".
     energy: float | None = None
@@ -53,7 +57,9 @@ class MosaicResult:
     lower_bound: float | None = None
 
     def save(self, path: str | Path) -> None:
-        Image.fromarray(np.clip(self.image, 0, 255).astype(np.uint8), "RGB").save(path)
+        Image.fromarray(
+            np.clip(self.image, 0, 255).astype(np.uint8), "RGB"
+        ).save(path)
 
     def save_expansion_gif(
         self,
@@ -74,6 +80,25 @@ class MosaicResult:
             loop=0,
         )
 
+    def save_stitching_gif(
+        self,
+        path: str | Path,
+        duration_ms: int = 100,
+    ) -> None:
+        if not self.stitching_frames:
+            raise ValueError("no stitching frames captured")
+        images = [
+            Image.fromarray(frame.astype(np.uint8), "RGB")
+            for frame in self.stitching_frames
+        ]
+        images[0].save(
+            path,
+            save_all=True,
+            append_images=images[1:],
+            duration=duration_ms,
+            loop=0,
+        )
+
 
 class MosaicCuts:
     def __init__(
@@ -83,79 +108,99 @@ class MosaicCuts:
         alignment_weight: float = -50.0,
         avoidance_weight: float = 20.0,
         smoothness_weight: float = 20.0,
-        # -1 (default): alpha-expansion until convergence.
         iterations: int = -1,
         seed: int | None = None,
-        # Stitching budget. None (default): stop after a full pass over
-        # the layers brings no improvement (2010 §6.2.2), without a cap.
         max_iterations: int | None = None,
         grout_colour: tuple[int, int, int] = (40, 40, 40),
-        # Paper Eq. (4)/(15) coefficient: a tile costs D_p(phi*_p) to
-        # keep and gap_weight to remove. The literal 1.0 is small
-        # against D_p on textured images, so most tiles are pruned;
-        # that is the paper energy, not a bug. Use a larger value
-        # only as a deliberate, documented departure.
         gap_weight: float = 1.0,
         max_layers: int | None = None,
-        # "grid4" (default): 4-connected pixel grid (2007 paper);
-        # "paper": Euclidean disk dist <= sqrt(2)*tSize (2010 §5.2),
-        # about tSize^2 * pi neighbours per pixel, far slower.
-        orientation_neighborhood: Literal["paper", "grid4"] = "grid4",
-        # "2010": Eq. (15)/(16) with D_p, gap_weight and V_pq;
-        # "2007": Table 1, gap area plus edge_weight * tile gradient.
-        stitching: Literal["2010", "2007"] = "2010",
-        # 2007 paper w_g, used only by stitching="2007".
-        edge_weight: float = 0.015,
-        # Minimum fraction of a tile's area inside the image for its
-        # centre to be a candidate: 0 allows any clipped tile, 1 only
-        # tiles entirely inside. The papers leave borders unspecified.
+        orientation_neighborhood: Literal[
+            "paper", "grid4", "ring", "grid"
+        ] = "grid4",
+        stitching: Literal["2010", "2007"] | None = None,
+        edge_weight: float | None = None,
         min_tile_visibility: float = 0.5,
-        # True (default): each candidate layer starts from a centre no
-        # layer covers yet, which needs far fewer layers. False: from
-        # any pixel, uniformly, as in 2010 §6.2.1.
         seed_from_uncovered: bool = True,
-        # "lns" (default): window MILP search over the 2010 energy,
-        # without layers (see placement.py). "colgen": lns, then
-        # column generation over image blocks, which can only improve
-        # it and proves a lower bound (see colgen.py); slow. "stitch":
-        # candidate layers and graph-cut stitching (2010 §6.2), needed
-        # for stitching="2007".
-        placement: Literal["lns", "colgen", "stitch"] = "lns",
-        # lns and colgen: candidate labels phi*_p + d for |d| <= slack; 0
-        # keeps the orientation field fixed, 1 or more also optimises
-        # orientations jointly with placement.
+        placement: Literal["lns", "colgen", "stitch"] | None = None,
         orientation_slack: int = 0,
-        # lns and colgen: window side in pixels (None: see
-        # placement.default_window), per window solve time limit in
-        # seconds, sweep cap (None: until a sweep gains less than
-        # 0.01%) and solver threads (None: CPUs).
         lns_window: int | None = None,
         lns_time_limit: float = 5.0,
         max_sweeps: int | None = None,
         workers: int | None = None,
-        # colgen only: block side in pixels (None: the lns window),
-        # time limit per block pricing solve in seconds, and caps on
-        # generation iterations and seconds (None: until the bound
-        # meets the master LP within 0.01%).
         colgen_block: int | None = None,
         colgen_pricing_time_limit: float = 20.0,
         colgen_max_iterations: int | None = None,
         colgen_max_time: float | None = None,
+        variant: Literal["2010", "2007"] | None = None,
+        gradient_weight: float | None = None,
     ) -> None:
+        """Mosaic generator.
+
+        ``stitching="2010"`` (default) follows Liu, Veksler, Juan (2010):
+        overlapping candidate layers and stitching with the energy of
+        Eq. (4). ``stitching="2007"`` follows the EMMCVPR 2007 paper for
+        the packing step: disjoint candidate layers, stitching with the
+        gap-area energy of Table 1 and acceptance on Eq. (12), where
+        ``edge_weight`` is ``wg``. ``variant``/``gradient_weight`` are
+        aliases for ``stitching``/``edge_weight``. The orientation step is
+        the same for both variants.
+
+        By default tiles are placed directly by window LNS over the 2010
+        energy (``placement="lns"``), without layers. Use
+        ``placement="stitch"`` for the 2010/2007 layer-and-cut pipeline
+        (required for ``stitching="2007"``), or ``placement="colgen"``
+        for column generation with a lower bound.
+
+        ``MosaicCuts(variant="2007")`` also selects ``placement="stitch"``
+        (the remote-side API had no ``placement`` argument), while
+        ``stitching="2007"`` asks for it explicitly. The 2007 edge weight
+        defaults to 0.015 with either alias.
+        """
+        if stitching is not None and stitching not in ("2010", "2007"):
+            raise ValueError("stitching must be '2010' or '2007'")
+        if variant is not None and variant not in ("2010", "2007"):
+            raise ValueError("variant must be '2010' or '2007'")
+        if (
+            stitching is not None
+            and variant is not None
+            and stitching != variant
+        ):
+            raise ValueError(
+                "stitching and variant are aliases; give only one"
+            )
+        effective_stitching = stitching or variant or "2010"
+
+        if placement is None:
+            # The 2007 variant alias also selects the layer pipeline when
+            # no explicit placement was requested (remote compatibility).
+            if variant == "2007":
+                effective_placement = "stitch"
+            else:
+                effective_placement = "lns"
+        else:
+            effective_placement = placement
+
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
         if orientations < 2:
             raise ValueError("orientations must be at least 2")
         if not 0.0 <= min_tile_visibility <= 1.0:
             raise ValueError("min_tile_visibility must be in [0, 1]")
-        if stitching not in ("2010", "2007"):
-            raise ValueError("stitching must be '2010' or '2007'")
-        if placement not in ("lns", "colgen", "stitch"):
-            raise ValueError("placement must be 'lns', 'colgen' or 'stitch'")
-        if placement != "stitch" and stitching == "2007":
+        if effective_placement not in ("lns", "colgen", "stitch"):
             raise ValueError(
-                f"placement='{placement}' minimises the 2010 energy; "
+                "placement must be 'lns', 'colgen' or 'stitch'"
+            )
+        if effective_placement != "stitch" and effective_stitching == "2007":
+            raise ValueError(
+                f"placement='{effective_placement}' minimises the 2010 energy; "
                 "use placement='stitch' with stitching='2007'"
+            )
+        if orientation_neighborhood not in (
+            "paper", "grid4", "ring", "grid"
+        ):
+            raise ValueError(
+                "orientation_neighborhood must be 'paper', 'grid4', "
+                "'ring' or 'grid'"
             )
         if colgen_block is not None and colgen_block < 1:
             raise ValueError("colgen_block must be positive")
@@ -168,6 +213,21 @@ class MosaicCuts:
                 "lns_window must be at least sqrt(2) * tile_size = "
                 f"{min_window(tile_size)}"
             )
+
+        # One default (the 2007 paper's wg on unit intensities) whichever
+        # alias is used; the remote side measured wg = 1 on Starry
+        # (REVIEWS.md, T10), which stays available explicitly.
+        weight = edge_weight if edge_weight is not None else gradient_weight
+        if (
+            edge_weight is not None
+            and gradient_weight is not None
+            and edge_weight != gradient_weight
+        ):
+            raise ValueError(
+                "edge_weight and gradient_weight are aliases; give only one"
+            )
+        resolved_weight = 0.015 if weight is None else float(weight)
+
         self.tile_size = tile_size
         self.orientations = orientations
         self.alignment_weight = alignment_weight
@@ -180,11 +240,13 @@ class MosaicCuts:
         self.gap_weight = gap_weight
         self.max_layers = max_layers
         self.orientation_neighborhood = orientation_neighborhood
-        self.stitching = stitching
-        self.edge_weight = edge_weight
+        self.stitching = effective_stitching
+        self.variant = effective_stitching
+        self.edge_weight = resolved_weight
+        self.gradient_weight = resolved_weight
         self.min_tile_visibility = min_tile_visibility
         self.seed_from_uncovered = seed_from_uncovered
-        self.placement = placement
+        self.placement = effective_placement
         self.orientation_slack = orientation_slack
         self.lns_window = lns_window
         self.lns_time_limit = lns_time_limit
@@ -206,6 +268,17 @@ class MosaicCuts:
         image = load_rgb(source)
         height, width = image.shape[:2]
         expansion_frames: list[np.ndarray] = []
+        stitching_frames: list[np.ndarray] = []
+
+        gradient = unit_gradient(image)
+        data_costs = compute_data_costs(
+            image,
+            gradient,
+            self.tile_size,
+            self.orientations,
+            self.alignment_weight,
+            self.avoidance_weight,
+        )
 
         if progress:
             with Progress() as progress_bar:
@@ -219,16 +292,8 @@ class MosaicCuts:
                     ),
                     visible=True,
                 )
-                gradient = unit_gradient(image)
-                data_costs = compute_data_costs(
-                    image,
-                    gradient,
-                    self.tile_size,
-                    self.orientations,
-                    self.alignment_weight,
-                    self.avoidance_weight,
-                )
                 progress_bar.advance(task)
+
                 def orientation_callback(
                     pass_index: int,
                     alpha: int,
@@ -358,19 +423,12 @@ class MosaicCuts:
                     layer_callback=layer_callback,
                     placement_callback=placement_callback,
                     colgen_callback=colgen_callback,
+                    capture_stitching=capture_expansions,
+                    stitching_frames=stitching_frames,
                 )
                 progress_bar.advance(task)
                 progress_bar.advance(task)
         else:
-            gradient = unit_gradient(image)
-            data_costs = compute_data_costs(
-                image,
-                gradient,
-                self.tile_size,
-                self.orientations,
-                self.alignment_weight,
-                self.avoidance_weight,
-            )
             def capture_callback(
                 pass_index: int,
                 alpha: int,
@@ -402,16 +460,22 @@ class MosaicCuts:
                 orientation_neighborhood=self.orientation_neighborhood,
             )
             mosaic, tiles, energy, lower_bound = self._pack(
-                image, field, data_costs, gradient
+                image,
+                field,
+                data_costs,
+                gradient,
+                capture_stitching=capture_expansions,
+                stitching_frames=stitching_frames,
             )
 
         result = MosaicResult(
-            mosaic,
-            field,
-            tiles,
-            tuple(expansion_frames),
-            energy,
-            lower_bound,
+            image=mosaic,
+            orientation_field=field,
+            tiles=tiles,
+            expansion_frames=tuple(expansion_frames),
+            stitching_frames=tuple(stitching_frames),
+            energy=energy,
+            lower_bound=lower_bound,
         )
         if gif_path is not None:
             if not expansion_frames:
@@ -431,9 +495,16 @@ class MosaicCuts:
         layer_callback: LayerCallback | None = None,
         placement_callback: PlacementCallback | None = None,
         colgen_callback: ColgenCallback | None = None,
+        capture_stitching: bool = False,
+        stitching_frames: list[np.ndarray] | None = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> tuple[np.ndarray, tuple[Tile, ...], float, float | None]:
-        """Rendered mosaic, kept tiles, placement energy and lower bound."""
-        if gradient is None:
+        """Rendered mosaic, kept tiles, placement energy and lower bound.
+
+        ``progress_callback(phase, done, total, info)`` reports layer and
+        stitching progress for ``placement="stitch"``.
+        """
+        if gradient is None and (data_costs is None or self.stitching == "2007"):
             gradient = unit_gradient(image)
         if data_costs is None:
             data_costs = compute_data_costs(
@@ -446,7 +517,15 @@ class MosaicCuts:
             )
         if self.placement == "stitch":
             xs, ys, labels, energy = self._stitch(
-                field, data_costs, gradient, stitch_callback, layer_callback
+                field,
+                data_costs,
+                gradient,
+                stitch_callback,
+                layer_callback,
+                image=image,
+                capture_stitching=capture_stitching,
+                stitching_frames=stitching_frames,
+                progress_callback=progress_callback,
             )
             lower_bound = None
         else:
@@ -488,9 +567,25 @@ class MosaicCuts:
         gradient: np.ndarray,
         stitch_callback: StitchCallback | None,
         layer_callback: LayerCallback | None,
+        image: np.ndarray | None = None,
+        capture_stitching: bool = False,
+        stitching_frames: list[np.ndarray] | None = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
         """Layers + stitching (2010 §6.2); kept (centre x, centre y, label), energy."""
         height, width = field.shape
+        callback = None
+        if layer_callback is not None or progress_callback is not None:
+            def callback(
+                layer_count: int, covered: int, total: int
+            ) -> None:
+                if layer_callback is not None:
+                    layer_callback(layer_count, covered, total)
+                if progress_callback is not None:
+                    progress_callback(
+                        "layers", covered, total, f"{layer_count} layers"
+                    )
+
         layers = generate_mosaic_layers(
             height,
             width,
@@ -501,7 +596,8 @@ class MosaicCuts:
             max_layers=self.max_layers,
             seed_from_uncovered=self.seed_from_uncovered,
             min_visibility=self.min_tile_visibility,
-            callback=layer_callback,
+            disjoint=self.stitching == "2007",
+            callback=callback,
         )
 
         if not layers:
@@ -519,16 +615,18 @@ class MosaicCuts:
         )
 
         if self.stitching == "2007":
+            weight = self.edge_weight
+
             def stitch(vc: MosaicLayer, vi: MosaicLayer) -> MosaicLayer:
                 return stitch_mosaic_layers_2007(
                     vc, vi, height, width, self.tile_size,
-                    self.orientations, gradient, self.edge_weight,
+                    self.orientations, gradient, edge_weight=weight,
                 )
 
             def energy(tiles: tuple[Tile, ...]) -> float:
                 return gap_energy(
                     tiles, gradient, self.tile_size, self.orientations,
-                    self.edge_weight,
+                    weight,
                 )
         else:
             def stitch(vc: MosaicLayer, vi: MosaicLayer) -> MosaicLayer:
@@ -545,16 +643,53 @@ class MosaicCuts:
                     self.smoothness_weight, gap_weight=gap_weight,
                 )
 
+        finite_max = bool(np.isfinite(max_iterations))
+        progress_total = (
+            int(max_iterations) if finite_max else max(1, len(layers))
+        )
+
         stitching_attempts = 0
+        total_accepted = 0
         current_energy = energy(current.tiles)
+
+        def report_progress(final: bool = False) -> None:
+            if progress_callback is None:
+                return
+            if finite_max:
+                # The budget is the total; a converged loop still ends at
+                # done == max_iterations, as the remote progress bar did.
+                done = progress_total if final else stitching_attempts
+                total = progress_total
+                converged = final and stitching_attempts < progress_total
+            elif final:
+                done = total = max(1, stitching_attempts)
+                converged = True
+            else:
+                # Unlimited budget: the total grows by one pass of
+                # ``len(layers)`` stitches until a pass improves nothing.
+                done = stitching_attempts
+                total = (pass_index + 1) * len(remaining_layers)
+                converged = False
+            status = ", converged" if converged else ""
+            progress_callback(
+                "stitching",
+                done,
+                total,
+                f"energy {current_energy:.1f}, {total_accepted} accepted, "
+                f"{len(current.tiles)} tiles{status}",
+            )
+
         pass_index = 0
         while stitching_attempts < max_iterations:
             rng.shuffle(remaining_layers)
             accepted = 0
-            # A pass cut short by max_iterations reports its real length.
-            pass_length = int(min(
-                len(remaining_layers), max_iterations - stitching_attempts
-            ))
+            if finite_max:
+                pass_length = int(min(
+                    len(remaining_layers),
+                    max_iterations - stitching_attempts,
+                ))
+            else:
+                pass_length = len(remaining_layers)
             if stitch_callback is not None:
                 stitch_callback(
                     pass_index, 0, pass_length, current_energy, accepted
@@ -569,14 +704,25 @@ class MosaicCuts:
                     current = candidate
                     current_energy = candidate_energy
                     accepted += 1
+                    total_accepted += 1
+                    if capture_stitching and image is not None:
+                        frame, _ = self._render_tiles(
+                            image, *current.arrays
+                        )
+                        if stitching_frames is not None:
+                            stitching_frames.append(
+                                np.clip(frame, 0, 255).astype(np.uint8)
+                            )
                 if stitch_callback is not None:
                     stitch_callback(
                         pass_index, attempt, pass_length, current_energy,
                         accepted,
                     )
+                report_progress()
             if not accepted:
                 break
             pass_index += 1
+        report_progress(final=True)
         return (*current.arrays, current_energy)
 
     def _render_tiles(
@@ -594,11 +740,12 @@ class MosaicCuts:
         covered = index >= 0
         count = len(xs)
         pixels = np.bincount(index[covered], minlength=count)
+        image_float = image.astype(np.float32, copy=False)
         colours = np.stack(
             [
                 np.bincount(
                     index[covered],
-                    weights=image[..., channel][covered],
+                    weights=image_float[..., channel][covered],
                     minlength=count,
                 )
                 for channel in range(3)
@@ -606,7 +753,7 @@ class MosaicCuts:
             axis=1,
         ) / np.maximum(pixels, 1)[:, None]
 
-        output = np.empty_like(image)
+        output = np.empty(image.shape, dtype=np.float32)
         output[:] = np.asarray(self.grout_colour, dtype=np.float32)
         output[covered] = colours[index[covered]]
         selected = tuple(

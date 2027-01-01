@@ -27,6 +27,8 @@ Le dépôt contient les deux publications suivantes :
 
 La feuille de route détaillée se trouve dans [ROADMAP.md](ROADMAP.md).
 
+Une spécification distillée pour agents est disponible dans [CLAUDE_DISTILLATION.md](CLAUDE_DISTILLATION.md).
+
 ## Principe de l'algorithme
 
 Le pipeline est divisé en trois étapes principales.
@@ -82,6 +84,8 @@ Une tuile candidate est associée à chaque emplacement potentiel. Ces tuiles so
 
 Cette étape fournit plusieurs assemblages locaux imparfaits qui serviront de candidats.
 
+Avec `stitching="2007"`, les couches sont disjointes : chaque candidat n'appartient qu'à une seule couche (papier de 2007, §3.3).
+
 ### 4. Assemblage des couches (`placement="stitch"`)
 
 Les couches sont combinées progressivement dans une solution courante.
@@ -98,6 +102,8 @@ Cet assemblage utilise BK MaxFlow et minimise simultanément :
 - l'espace non couvert ;
 - les recouvrements entre tuiles ;
 - le passage des tuiles au-dessus de contours forts.
+
+Avec `stitching="2007"`, la coupe minimise l'aire des joints plus `wg·Σ|g|` sous les tuiles conservées (Table 1 du papier de 2007), sans terme de régularité entre orientations.
 
 ## Bibliothèques C/C++
 
@@ -150,19 +156,22 @@ result = MosaicCuts(
     orientations=32,
     alignment_weight=-50,
     avoidance_weight=20,
-    smoothness_weight=20,
+    smoothness_weight=20,  # valeur du papier, pour le voisinage "grid4" ; voir « Réglage de l'orientation »
     gap_weight=1.0,  # coefficient littéral des éqs. 4/15
-    stitching="2010",  # ou "2007" (Table 1 du papier 2007, edge_weight=0.015)
-    orientation_neighborhood="grid4",  # 2007, ou "paper" : disque sqrt(2)*tSize (2010)
+    stitching="2010",  # ou "2007" (Table 1 du papier 2007, edge_weight) ; alias : variant
+    orientation_neighborhood="grid4",  # 2007, ou "paper" : disque sqrt(2)*tSize (2010) ; "ring"/"grid"
     min_tile_visibility=0.5,  # part minimale de la tuile dans l'image
     seed_from_uncovered=True,  # False : pixel de départ tiré dans tout P (2010 §6.2.1)
     placement="lns",  # "colgen" : + génération de colonnes et borne ; "stitch" : couches + stitching (requis pour stitching="2007")
     orientation_slack=0,  # lns/colgen : labels phi* ± K (0 : champ d'orientation fixé)
+    # edge_weight : poids wg du gradient pour stitching="2007" (alias : gradient_weight)
 ).render(image)
 
 result.save("mosaic.png")
 print(result.energy, result.lower_bound)  # lower_bound : placement="colgen" seulement
 ```
+
+`variant` et `gradient_weight` sont les noms de la branche d'origine pour `stitching` et `edge_weight` ; donner les deux avec des valeurs différentes est refusé. `MosaicCuts(variant="2007")` sélectionne aussi `placement="stitch"`, puisque l'énergie de 2007 ne s'applique qu'au pipeline couches + stitching ; avec `stitching="2007"`, `placement="stitch"` doit être explicite.
 
 Interface en ligne de commande envisagée :
 
@@ -212,10 +221,12 @@ Une première implémentation fonctionnelle est disponible :
 - champ d'orientation via GCoptimization et alpha-expansion ;
 - rasterisation Python des tuiles carrées orientées ;
 - packing Python sans chevauchement ;
-- génération de couches candidates selon §6.2.1 (couverture de tous les centres, couches non disjointes) ;
+- génération de couches candidates selon §6.2.1 (couverture de tous les centres éligibles) : non disjointes avec `stitching="2010"`, disjointes avec `stitching="2007"` (alias `variant`) ;
 - placement direct par recherche à grand voisinage (PLNE par fenêtre, HiGHS), par défaut ;
 - génération de colonnes par blocs avec borne inférieure prouvée (`placement="colgen"`) ;
 - stitching des couches selon les éqs. 13–16 avec la liaison BK MaxFlow (`placement="stitch"`) ;
+- packing de 2007 (`stitching="2007"`) : stitching sur l'aire des joints (A_s, O_sr), acceptation sur l'éq. 12 ;
+- GIF du stitching (mosaïques après chaque amélioration) et du champ d'orientation (`--gif`, `--gif-expansions`) ;
 - extension native nanobind ;
 - coûts orientés d'alignement et d'évitement ;
 - coûts exacts R/B accélérés par Numba (chemin par défaut) ;
@@ -259,6 +270,26 @@ python -m mosaiccuts \
   --gif expansion.gif \
   --gif-duration 100
 ```
+
+`--gif` enregistre les mosaïques successives obtenues après chaque amélioration de stitching quand l'étape de stitching a lieu (`--placement stitch`). Sinon (par défaut, `placement="lns"`, sans stitching), il enregistre le champ d'orientation après chaque alpha-expansion, comme les versions antérieures de cette branche. `--gif-expansions` enregistre toujours le champ d'orientation :
+
+```bash
+python -m mosaiccuts \
+  --input image.jpg \
+  --output mosaic.png \
+  --placement stitch \
+  --gif stitching.gif \
+  --gif-expansions expansion.gif
+```
+
+Avec `--placement stitch`, deux énergies de packing sont disponibles :
+
+- `--stitching 2010` (défaut) : énergie de l'éq. 4 du papier de 2010 (éqs. 15/16), couches candidates non disjointes ;
+- `--stitching 2007` (alias `--variant 2007`, qui sélectionne aussi `--placement stitch`) : papier de 2007 (*Simulating Classic Mosaics with Graph Cuts*, EMMCVPR), comme le code d'origine des auteurs : couches candidates disjointes, stitching qui minimise l'aire des joints plus `wg·Σ|g|` sous les tuiles (`--edge-weight`, alias `--gradient-weight` ; 0,015 par défaut).
+
+Avec `gap_weight = 1`, l'énergie de 2010 laisse beaucoup plus de joints que celle de 2007 : sur l'extrait de Starry, la couverture mesurée sur la branche d'origine est d'environ 40 à 45 % avec `"2010"`, contre 90 à 100 % avec `"2007"` et `wg` ≤ 1 (`REVIEWS.md`, T10). L'étape d'orientation est la même dans les deux cas.
+
+Réglage de l'orientation : `--smoothness-weight` (`ws`) et `--orientation-neighborhood`. Le défaut, `grid4` (4 voisins par pixel, papier de 2007), est calibré pour `ws = 20`, la valeur du papier. Avec les voisinages denses ou remis à l'échelle (`paper` : disque `sqrt(2)*tSize` du papier de 2010 ; `ring` : anneau clairsemé équivalent ; `grid` : grille 4-connexe remise à l'échelle), `ws = 20` écrase le terme de données et le champ devient constant : les utiliser avec `ws = 1` (`REVIEWS.md`, T11). `grid` est 10 à 20 fois plus rapide que `ring` pour un rendu proche. Les réglages de la branche d'origine se retrouvent avec `--smoothness-weight 1 --orientation-neighborhood ring --iterations 5`.
 
 Benchmark reproductible :
 

@@ -95,3 +95,30 @@ def test_candidate_layers_with_uniform_seed_from_all_pixels():
     assert len(layers) == 4
     for layer in layers:
         assert validate_no_overlap(layer, 6, orientations=8)
+
+
+def test_layers_respect_overlap_table_even_outside_image():
+    """Tiles of a layer never overlap, even in pixels outside the image.
+
+    Stitching and ``mosaic_energy`` use ``TileOverlapTable``, which compares
+    unclipped footprints; the layers must follow the same rule.
+    """
+    from itertools import combinations
+
+    from mosaiccuts.tiles import get_tile_overlap_table
+
+    rng = np.random.default_rng(4)
+    height, width, tile_size, orientations = 18, 22, 6, 8
+    field = rng.integers(0, orientations, size=(height, width))
+    table = get_tile_overlap_table(tile_size, orientations)
+    layers = generate_mosaic_layers(
+        height, width, field, tile_size, orientations, seed=2
+    )
+    for layer in layers:
+        for a, b in combinations(layer.tiles, 2):
+            assert not table.overlaps(
+                b.center_x - a.center_x,
+                b.center_y - a.center_y,
+                a.orientation,
+                b.orientation,
+            )

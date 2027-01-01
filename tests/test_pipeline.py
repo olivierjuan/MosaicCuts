@@ -53,6 +53,29 @@ def test_2007_stitching_mode_yields_disjoint_mostly_visible_tiles():
         occupied[ys, xs] = True
 
 
+def test_variant_and_gradient_weight_are_aliases():
+    import pytest
+
+    # Remote-side names: variant="2007" also selects the layer pipeline.
+    engine = MosaicCuts(tile_size=8, variant="2007", gradient_weight=1.0)
+    assert engine.placement == "stitch"
+    assert engine.stitching == engine.variant == "2007"
+    assert engine.edge_weight == engine.gradient_weight == 1.0
+
+    # Local defaults, whichever alias is used without a weight.
+    assert MosaicCuts(tile_size=8, variant="2007").edge_weight == 0.015
+    assert MosaicCuts(tile_size=8, stitching="2007", placement="stitch").edge_weight == 0.015
+    assert MosaicCuts(tile_size=8).stitching == MosaicCuts(tile_size=8).variant == "2010"
+
+    same = MosaicCuts(tile_size=8, stitching="2010", variant="2010", edge_weight=2.0, gradient_weight=2.0)
+    assert same.stitching == "2010" and same.edge_weight == 2.0
+
+    with pytest.raises(ValueError, match="aliases"):
+        MosaicCuts(tile_size=8, stitching="2007", variant="2010")
+    with pytest.raises(ValueError, match="aliases"):
+        MosaicCuts(tile_size=8, edge_weight=1.0, gradient_weight=2.0)
+
+
 def test_mosaic_reproduces_with_same_seed():
     image = np.full((32, 32, 3), 127, dtype=np.uint8)
     first = MosaicCuts(tile_size=6, orientations=8, seed=5).render(image)
@@ -110,6 +133,31 @@ def test_expansion_capture_and_gif():
     with tempfile.TemporaryDirectory() as directory:
         gif_path = Path(directory) / "expansion.gif"
         result.save_expansion_gif(gif_path, duration_ms=20)
+        assert gif_path.exists()
+        assert gif_path.stat().st_size > 0
+
+
+def test_stitching_capture_and_gif():
+    image = np.zeros((24, 24, 3), dtype=np.uint8)
+    image[:, 12:, :] = 200
+    result = MosaicCuts(
+        tile_size=6,
+        orientations=8,
+        iterations=1,
+        seed=3,
+        max_iterations=4,
+        placement="stitch",
+    ).render(
+        image,
+        capture_expansions=True,
+    )
+
+    assert result.stitching_frames
+    assert all(frame.shape == image.shape for frame in result.stitching_frames)
+
+    with tempfile.TemporaryDirectory() as directory:
+        gif_path = Path(directory) / "stitching.gif"
+        result.save_stitching_gif(gif_path, duration_ms=20)
         assert gif_path.exists()
         assert gif_path.stat().st_size > 0
 
@@ -298,3 +346,32 @@ def test_pipeline_respects_max_layers(monkeypatch):
 
     assert len(captured_layers) == 1
     assert len(captured_layers[0]) == 3
+
+
+def test_pack_reports_layer_and_stitching_progress():
+    image = np.zeros((32, 32, 3), dtype=np.float32)
+    image[:, 16:] = 255.0
+    engine = MosaicCuts(
+        tile_size=6,
+        orientations=8,
+        seed=3,
+        max_iterations=7,
+        placement="stitch",
+        min_tile_visibility=0.0,
+    )
+    field = np.zeros((32, 32), dtype=np.int64)
+    events: list[tuple[str, int, int, str]] = []
+    engine._pack(
+        image,
+        field,
+        progress_callback=lambda *event: events.append(event),
+    )
+
+    layers = [event for event in events if event[0] == "layers"]
+    stitching = [event for event in events if event[0] == "stitching"]
+    assert layers and layers[-1][1] == layers[-1][2] == 32 * 32
+    assert stitching and all(event[2] == 7 for event in stitching)
+    assert stitching[-1][1] == 7
+    assert [event[1] for event in stitching] == sorted(
+        event[1] for event in stitching
+    )
