@@ -11,7 +11,8 @@ ordonnées, avec des critères d'acceptation vérifiables.
 - Ne pas modifier `native/vendor/`. Les seules modifications C++ autorisées sont dans `native/bindings.cpp`.
 - Après toute modification de `native/bindings.cpp`, recompiler l'extension (`uv pip install -e .`
   ou la commande de build du projet) avant de lancer les tests.
-- Garder les valeurs par défaut du papier : `n = 32` orientations, `we = -50`, `wv = 20`, `ws = 20`.
+- Garder les valeurs par défaut du papier : `n = 32` orientations, `we = -50`, `wv = 20`. Exception :
+  `ws = 1` (et non 20), voir T11.
 - Si une tâche impose un choix non décrit ici, **ne pas inventer** : s'arrêter et le signaler.
 - Chaque correction s'accompagne d'au moins un test unitaire dans `tests/`.
 
@@ -34,8 +35,12 @@ Dernière vérification : 2026-12-21, sur le commit `85af28c` (45 tests verts).
 | T8 | Nettoyage, couleur de joint, suppression du mode `direct` | ✅ Réalisée. Le mode `direct` a été supprimé **sans accord** de l'utilisateur, qui doit encore confirmer |
 | Nettoyage | Ligne morte `unary = np.empty`, variable `iterations` inutilisée | ⬜ Ouverte |
 | T9 | Voisinage creux en anneau pour l'orientation | ✅ Réalisée |
+| T10 | Variante 2007 (couches disjointes, stitching A_s / O_sr) | ✅ Réalisée par Claude (Opus), 63 tests verts. `wg` reste à choisir |
+| T11 | Orientation : lissage qui écrasait les données, régions B tronquées, voisinage `"grid"` | ✅ Réalisée par Claude |
 
 Ordre conseillé pour les tâches ouvertes : **T7.2 → nettoyage**.
+
+Note : T2bis a un commit (`2ef870c`), mais il n'a pas encore été revérifié en relecture.
 
 ## Rappel du papier (formules de référence)
 
@@ -517,3 +522,137 @@ Enregistrer ces images dans `samples/` et donner les chemins et les temps dans l
 **Critère d'acceptation.** Avec `"ring"`, l'étape d'orientation est au moins 10× plus rapide que
 `"paper"` sur l'extrait 96×96, et une mosaïque 300×300 avec tSize = 12 se termine en moins de
 5 minutes. Si ce n'est pas le cas, s'arrêter et rapporter les temps de chaque étape.
+
+---
+
+### T10 — Variante 2007 : couches disjointes et stitching A_s / O_sr — ✅ réalisée
+
+**Compte rendu (implémentation directe par Claude).** Code : `generate_mosaic_layers(disjoint=)`,
+`stitch_mosaic_layers_2007`, `gap_energy_2007`, `MosaicCuts(variant=, gradient_weight=)` et
+`--variant` / `--gradient-weight` dans la CLI. Tests : `tests/test_variant_2007.py`, dont un test
+par force brute qui vérifie l'optimalité du cut sur 6 instances de 16 tuiles. Mesures sur
+l'extrait 96×96 de `starry_input_small.png` avec tSize = 8, orientation commune :
+
+| Champ | Couches disjointes (taille moyenne : 10 premières / 10 dernières) | wg = 0 | 0,5 | 1 | 2 | 2010 (`gap_weight = 1`) |
+|---|---|---|---|---|---|---|
+| `ws = 20` (champ à 99,4 % au label 0) | 81 couches (112 / 115) | 121 tuiles, couverture 100 % | 121, 100 % | 121, 98,8 % | 72, 58,5 % | 52, 43,2 % |
+| `ws = 2` (29 labels) | 96 couches (115 / 33) | 119, 90,9 % | 118, 90,4 % | 118, 90,4 % | 72, 54,8 % | 66, 45,4 % |
+
+Constats :
+- **fragmentation** confirmée dès que le champ varie : les dernières couches ont environ trois fois
+  moins de tuiles que les premières ;
+- **`wg`** : la couverture ne change presque pas jusqu'à 1, puis s'effondre à 2. Une valeur par
+  défaut de 1 semble raisonnable ; **à confirmer par l'utilisateur** ;
+- **hors T10, à traiter** : avec les réglages par défaut (`ws = 20`, voisinage `"ring"`), le champ
+  d'orientation de l'extrait est presque uniforme (9 165 pixels sur 9 216 au label 0). Il faut
+  vérifier le facteur `n_paper / n_ring` de T9 combiné aux sommes de T2bis. La couverture de 2010,
+  inférieure à 50 %, confirme aussi la décision ouverte sur `gap_weight`.
+
+#### Spécification d'origine
+
+**Référence.** `papers/Simulating classic mosaics with graph cuts.pdf` (Liu, Veksler, Juan,
+EMMCVPR 2007), §3.3 et §3.4, tableau 1, éq. 9–12. **Ne pas modifier le comportement par défaut
+(2010)** : tout passe par une option.
+
+**Historique.** La toute première implémentation (`98ac7e8`) ressemblait à la version 2007, mais
+elle était fausse : grille de centres, `exclusive = py.size` (l'aire totale au lieu de l'aire
+exclusive), arêtes symétriques (deux tuiles qui se chevauchent pouvaient être gardées) et
+suppression gloutonne des chevauchements. **Ne pas la restaurer** : repartir du code actuel.
+
+**Rappel du modèle 2007.**
+- **Couches** : chaque tuile candidate (un centre par pixel, orientation φ*(p)) appartient à
+  **exactement une** couche. Chaque couche est sans chevauchement. Construction : départ en un pixel
+  s qui n'est encore dans aucune couche, puis croissance gloutonne par distance croissante, en
+  sautant les centres déjà utilisés dans une couche précédente.
+- **Stitching de Mc avec une couche M** : une variable binaire par tuile de S = Mc ∪ M (sans les
+  tuiles communes). Voisinage N = {(s, r) | s ∈ Mc, r ∈ M, T_s ∩ T_r ≠ ∅}, **uniquement les paires
+  qui se chevauchent**. Pas de lissage d'orientation, pas de terme d'alignement.
+  - Unaires : tuile gardée → `wg·|g_s|` avec `|g_s| = Σ_{q∈T_s} g(q)` ; tuile retirée → `A_s`,
+    nombre de pixels de T_s qui ne sont couverts par **aucune** tuile de l'autre couche.
+  - Paires (s ∈ Mc, r ∈ M) : les deux gardées → ∞ ; les deux retirées → `O_sr`, nombre de pixels de
+    T_s ∩ T_r ; sinon 0.
+  - Comme chaque couche est sans chevauchement, un pixel est couvert au plus deux fois. Pour toute
+    solution finie, `E = |G(R)| − |G(M) ∩ G(Mc)| + wg·Σ_{t∈R}|g_t|` (éq. 10–11), où G(·) est
+    l'ensemble des pixels non couverts.
+- **Acceptation** : on remplace Mc par R seulement si
+  `Ẽ(R) = |G(R)| + wg·Σ_{t∈R}|g_t|` (éq. 12) diminue.
+
+**Implémentation.**
+1. `layers.py` : ajouter `disjoint: bool = False` à `generate_mosaic_layers`. Si `disjoint`,
+   sauter dans la boucle tout centre déjà présent dans `center_covered`
+   (`if ignored[y, x] or (disjoint and (y, x) in center_covered): continue`). Le point de départ
+   reste tiré parmi les pixels non couverts.
+2. `stitching.py` : ajouter `stitch_mosaic_layers_2007(current, incoming, height, width, tile_size,
+   orientations, gradient, gradient_weight)`.
+   - Rasteriser chaque couche en une carte d'identifiants `int32` (`-1` = trou) avec `tile_pixels`.
+   - `O_sr` : compter les paires `(id_c, id_i)` avec `id_c ≥ 0` et `id_i ≥ 0` (`np.unique(...,
+     return_counts=True)` sur `id_c * n_i + id_i`). Ces paires forment N : **ne pas** utiliser la
+     double boucle sur Pc × Pi.
+   - `A_s` : pour une tuile de Mc, compter les pixels de T_s où `id_i == -1` ; symétriquement pour
+     M.
+   - Les tuiles présentes dans les deux couches sont gardées d'office et retirées du graphe. Leurs
+     pixels sont considérés comme couverts dans les deux cartes.
+   - Convention de `stitch_mosaic_layers` : Pc `cost0 = A_s`, `cost1 = wg·|g_s|` ; Pi
+     `cost0 = wg·|g_r|`, `cost1 = A_r`. Arête `(pi, pc)` : poids direct = capacité infinie (même
+     calcul que l'actuel `infinite_capacity`), `reverse_weights = O_sr`.
+   - `gradient` est `unit_gradient(image)` (T2bis). `|g_s|` peut être calculé par somme directe
+     sur `tile_pixels` ; une summed-area table n'est pas demandée ici.
+3. `energy.py` : ajouter `gap_energy_2007(tiles, height, width, tile_size, orientations, gradient,
+   gradient_weight)` qui renvoie `inf` en cas de chevauchement, sinon
+   `nombre de pixels non couverts + wg·Σ|g_t|`.
+4. `pipeline.py` et `cli.py` : ajouter `variant: Literal["2010", "2007"] = "2010"` et
+   `gradient_weight: float = 1.0` (wg). Avec `"2007"` : `disjoint=True`, stitching et énergie 2007,
+   même boucle d'acceptation et même comptage de `max_iterations`. **L'étape d'orientation reste
+   celle de 2010** (même champ φ*, même voisinage).
+5. Corriger la documentation périmée : `README.md:179` et `ROADMAP.md:590` disent « couches
+   candidates disjointes ». Écrire que c'est le cas seulement pour `variant="2007"`.
+
+**Tests.**
+- `disjoint=True` : aucune tuile `(x, y, label)` n'apparaît dans deux couches, chaque couche passe
+  `validate_no_overlap`, et l'union des centres est l'ensemble de tous les pixels.
+- Exemple de la fig. 3 : deux tuiles qui se chevauchent, une par couche, avec `wg = 0`. Le résultat
+  garde la tuile dont l'aire exclusive est la plus grande, et jamais les deux.
+- **Test par force brute** : sur une petite image (24×24, tSize = 6, deux couches aléatoires
+  disjointes), énumérer tous les sous-ensembles sans chevauchement de S. Vérifier que le résultat de
+  `stitch_mosaic_layers_2007` minimise `gap_energy_2007` parmi eux (à 1e-6 près), et que pour
+  chacun l'énergie du graphe vaut `gap_energy_2007 − |G(M) ∩ G(Mc)|`. Limiter |S| à environ 16
+  tuiles.
+- Pipeline `variant="2007"` sur l'extrait 48×48 : pas de chevauchement, et `Ẽ` décroît au fil des
+  stitchings acceptés.
+
+**Point de décision (ne pas trancher seul).** L'échelle de `wg` : avec des intensités dans [0,1],
+`|g_s|` est de l'ordre de tSize² fois le gradient moyen. Sur l'extrait 96×96 avec tSize = 8,
+mesurer le taux de couverture et le nombre de tuiles pour `wg ∈ {0; 0,5; 1; 2}`. Enregistrer les
+mosaïques dans `samples/` et rapporter chiffres et chemins à l'utilisateur. Rapporter aussi le
+nombre de couches générées et la taille moyenne des 10 dernières couches (fragmentation attendue).
+
+---
+
+### T11 — Orientation : comparaison avec le code legacy — ✅ réalisée
+
+Fait suite à `DIFFERENCES.md` et à la lecture de `legacy/mosaic/source`.
+
+**Corrigé.**
+1. **Lissage (D8/D11).** T2bis (intensités dans [0,1]) combinée à `ws = 20` donnait un champ constant.
+   La valeur par défaut est maintenant `ws = 1`. L'échelle [0,255] (équivalente à `ws = 20/255` ici)
+   n'est pas meilleure : le lissage devient négligeable et les tuiles voisines sont presque
+   indépendantes (écart moyen de 16,7° sur Starry, contre 22,5° au hasard).
+2. **Régions B tronquées** (absent de `DIFFERENCES.md`). Le noyau Numba parcourait une fenêtre de
+   rayon `√2·s/2 + 2`, alors que B s'étend jusqu'à `1,118·s`. La troncature dépendait de l'angle et
+   changeait la meilleure orientation de 26 % des pixels pour s = 12 et 37 % pour s = 20.
+3. **Voisinage `"grid"`** (D11) : grille 4-connexe, comme dans le code legacy. Rendu proche de
+   `"ring"`, 10 à 20 fois plus rapide. À `ws` égal il lisse un peu plus ; `ws = 0.5` s'en rapproche.
+
+**Volontairement non porté.**
+- **D1 (somme du gradient sur 4 bandes)** : sur un bord droit, ce coût préfère une tuile tournée de
+  20 à 45°, car il récompense la plus longue corde. Vérifié par somme directe pixel par pixel.
+- **D3 à D7, D9, D10, D12** : effet mineur ou artefacts de bord du code legacy. Seule exception
+  possible plus tard : le gradient par canal (D3), qui voit les bords purement chromatiques.
+
+**Erreurs relevées dans `DIFFERENCES.md`.**
+- `generateOri()` est bien exécuté : `buildLabelsFast()` l'appelle quand `ori_map == NULL`.
+- Le document laisse le stitching hors périmètre, or le code legacy utilise l'énergie de **2007** (aire
+  des joints, `WG = 0.0015`), pas l'éq. 4 de 2010. C'est l'autre grande différence visible.
+
+**Décidé par l'utilisateur (2027-01-01).** `variant="2007"` est la valeur par défaut. Avec `"2010"` et
+`gap_weight = 1`, la couverture n'est que d'environ 40 % sur Starry, contre 80 à 90 % avec `"2007"`.

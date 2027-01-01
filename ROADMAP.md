@@ -587,7 +587,8 @@ Un paquet Python capable de générer une mosaïque à partir d'une image avec :
 - [x] champ d'orientation via alpha-expansion ;
 - [x] coûts exacts R/B accélérés par Numba ;
 - [x] packing initial sans chevauchement ;
-- [x] génération de couches candidates disjointes ;
+- [x] génération de couches candidates (disjointes avec `variant="2007"`, par défaut ; non disjointes avec `"2010"`) ;
+- [x] variante 2007 du packing (couches disjointes, stitching A_s / O_sr, acceptation sur l'éq. 12) ;
 - [x] stitching initial des couches via BK ;
 - [x] validation des intersections finales ;
 - [x] CLI Tyro/Rich ;

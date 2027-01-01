@@ -17,7 +17,7 @@ class MosaicCutsConfig:
     orientations: int = 32
     alignment_weight: float = -50.0
     avoidance_weight: float = 20.0
-    smoothness_weight: float = 20.0
+    smoothness_weight: float = 1.0
     iterations: int = 5
     seed: int | None = None
     json: bool = False
@@ -27,7 +27,9 @@ class MosaicCutsConfig:
     max_iterations: int | None = None
     gap_weight: float = 1.0
     max_layers: int | None = None
-    orientation_neighborhood: Literal["paper", "ring"] = "ring"
+    orientation_neighborhood: Literal["paper", "ring", "grid"] = "ring"
+    variant: Literal["2010", "2007"] = "2007"
+    gradient_weight: float = 1.0
 
 
 def main() -> None:
@@ -44,6 +46,8 @@ def main() -> None:
         gap_weight=config.gap_weight,
         max_layers=config.max_layers,
         orientation_neighborhood=config.orientation_neighborhood,
+        variant=config.variant,
+        gradient_weight=config.gradient_weight,
     )
     console = Console()
 

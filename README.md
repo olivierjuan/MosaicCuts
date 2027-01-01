@@ -121,7 +121,7 @@ result = MosaicCuts(
     orientations=32,
     alignment_weight=-50,
     avoidance_weight=20,
-    smoothness_weight=20,
+    smoothness_weight=1,
     stitching_weight=0.015,
 ).render(image)
 
@@ -176,7 +176,8 @@ Une première implémentation fonctionnelle est disponible :
 - champ d'orientation via GCoptimization et alpha-expansion ;
 - rasterisation Python des tuiles carrées orientées ;
 - packing Python sans chevauchement ;
-- génération de couches candidates disjointes ;
+- génération de couches candidates (disjointes par défaut ; non disjointes avec `--variant 2010`) ;
+- packing de 2007 par défaut : couches disjointes, stitching sur l'aire des joints (A_s, O_sr) ;
 - stitching des couches avec la liaison BK MaxFlow ;
 - extension native nanobind ;
 - coûts orientés d'alignement et d'évitement ;
@@ -233,6 +234,16 @@ python -m mosaiccuts \
   --gif stitching.gif \
   --gif-expansions expansion.gif
 ```
+
+Le packing suit par défaut le papier de 2007 (*Simulating Classic Mosaics with Graph Cuts*,
+EMMCVPR), comme le code d'origine des auteurs : couches candidates disjointes, stitching qui
+minimise l'aire des joints plus `wg·Σ|g|` sous les tuiles (`--gradient-weight`, 1 par défaut).
+`--variant 2010` utilise l'énergie de l'éq. 4 du papier de 2010, qui laisse beaucoup plus de joints
+avec les poids actuels. L'étape d'orientation est la même dans les deux cas.
+
+Réglage de l'orientation : `--smoothness-weight` (1 par défaut ; plus haut, le champ devient plus
+régulier, puis constant) et `--orientation-neighborhood grid`, 10 à 20 fois plus rapide que `ring`
+pour un rendu proche.
 
 Benchmark reproductible :
 

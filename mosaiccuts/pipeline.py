@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -13,8 +14,8 @@ from .image import load_rgb, unit_gradient
 from .layers import generate_mosaic_layers, MosaicLayer
 from .orientation import build_orientation_field, compute_data_costs
 from .tiles import Tile, tile_pixels
-from .stitching import stitch_mosaic_layers
-from .energy import mosaic_energy
+from .stitching import stitch_mosaic_layers, stitch_mosaic_layers_2007
+from .energy import gap_energy_2007, mosaic_energy
 
 
 def field_to_rgb(field: np.ndarray, orientations: int) -> np.ndarray:
@@ -88,15 +89,28 @@ class MosaicCuts:
         orientations: int = 32,
         alignment_weight: float = -50.0,
         avoidance_weight: float = 20.0,
-        smoothness_weight: float = 20.0,
+        smoothness_weight: float = 1.0,
         iterations: int = 5,
         seed: int | None = None,
         max_iterations: int | None = None,
         grout_colour: tuple[int, int, int] = (40, 40, 40),
         gap_weight: float = 1.0,
         max_layers: int | None = None,
-        orientation_neighborhood: Literal["paper", "ring"] = "ring",
+        orientation_neighborhood: Literal["paper", "ring", "grid"] = "ring",
+        variant: Literal["2010", "2007"] = "2007",
+        gradient_weight: float = 1.0,
     ) -> None:
+        """Mosaic generator.
+
+        ``variant="2010"`` follows Liu, Veksler, Juan (2010): overlapping
+        candidate layers and stitching with the energy of Eq. (4).
+        ``variant="2007"`` follows the EMMCVPR 2007 paper for the packing
+        step: disjoint candidate layers, stitching with the gap-area energy
+        of Table 1 and acceptance on Eq. (12), where ``gradient_weight`` is
+        ``wg``. The orientation step is the same for both variants.
+        """
+        if variant not in ("2010", "2007"):
+            raise ValueError("variant must be '2010' or '2007'")
         if tile_size < 2:
             raise ValueError("tile_size must be at least 2")
         if orientations < 2:
@@ -113,6 +127,8 @@ class MosaicCuts:
         self.gap_weight = gap_weight
         self.max_layers = max_layers
         self.orientation_neighborhood = orientation_neighborhood
+        self.variant = variant
+        self.gradient_weight = gradient_weight
 
     def render(
         self,
@@ -135,6 +151,25 @@ class MosaicCuts:
                     total=max(1, self.iterations * self.orientations),
                     visible=True,
                 )
+                pack_task = progress_bar.add_task(
+                    "Packing (waiting)",
+                    total=1,
+                    visible=True,
+                )
+
+                def pack_callback(
+                    phase: str,
+                    done: int,
+                    total: int,
+                    info: str,
+                ) -> None:
+                    label = "Layers" if phase == "layers" else "Stitching"
+                    progress_bar.update(
+                        pack_task,
+                        total=max(1, total),
+                        completed=done,
+                        description=f"{label} {done}/{total}: {info}",
+                    )
                 gradient = unit_gradient(image)
                 data_costs = compute_data_costs(
                     image,
@@ -205,6 +240,7 @@ class MosaicCuts:
                     data_costs,
                     capture_stitching=capture_expansions,
                     stitching_frames=stitching_frames,
+                    progress_callback=pack_callback,
                 )
                 progress_bar.advance(task)
                 coverage = sum(
@@ -283,7 +319,14 @@ class MosaicCuts:
         data_costs: np.ndarray | None = None,
         capture_stitching: bool = False,
         stitching_frames: list[np.ndarray] | None = None,
+        progress_callback: Callable[[str, int, int, str], None] | None = None,
     ) -> tuple[np.ndarray, tuple[Tile, ...]]:
+        """Generate candidate layers and stitch them.
+
+        ``progress_callback(phase, done, total, info)`` reports progress with
+        ``phase`` = ``"layers"`` (centres covered / pixels) or
+        ``"stitching"`` (attempts / max_iterations).
+        """
         height, width = image.shape[:2]
         if data_costs is None:
             gradient = unit_gradient(image)
@@ -303,11 +346,68 @@ class MosaicCuts:
             self.orientations,
             seed=self.seed,
             max_layers=self.max_layers,
+            disjoint=self.variant == "2007",
+            callback=(
+                None
+                if progress_callback is None
+                else lambda count, covered, total: progress_callback(
+                    "layers", covered, total, f"{count} layers"
+                )
+            ),
         )
 
         if not layers:
             grout = np.asarray(self.grout_colour, dtype=np.float32)
             return np.broadcast_to(grout, image.shape).copy(), ()
+
+        if self.variant == "2007":
+            gradient_2007 = unit_gradient(image)
+
+            def energy_of(tiles) -> float:
+                return gap_energy_2007(
+                    tiles,
+                    height,
+                    width,
+                    self.tile_size,
+                    self.orientations,
+                    gradient_2007,
+                    self.gradient_weight,
+                )
+
+            def stitch(current_layer, incoming_layer) -> MosaicLayer:
+                return stitch_mosaic_layers_2007(
+                    current_layer,
+                    incoming_layer,
+                    height,
+                    width,
+                    self.tile_size,
+                    self.orientations,
+                    gradient_2007,
+                    self.gradient_weight,
+                )
+        else:
+            def energy_of(tiles) -> float:
+                return mosaic_energy(
+                    tiles,
+                    data_costs,
+                    self.tile_size,
+                    self.orientations,
+                    self.smoothness_weight,
+                    gap_weight=self.gap_weight,
+                )
+
+            def stitch(current_layer, incoming_layer) -> MosaicLayer:
+                return stitch_mosaic_layers(
+                    current_layer,
+                    incoming_layer,
+                    height,
+                    width,
+                    self.tile_size,
+                    self.orientations,
+                    data_costs,
+                    gap_weight=self.gap_weight,
+                    smoothness_weight=self.smoothness_weight,
+                )
 
         rng = np.random.default_rng(self.seed)
         current = layers[int(rng.integers(len(layers)))]
@@ -319,44 +419,37 @@ class MosaicCuts:
         )
 
         stitching_attempts = 0
+        accepted = 0
+        current_energy = float("nan")
+
+        def report(energy: float, final: bool = False) -> None:
+            if progress_callback is None:
+                return
+            done = max_iterations if final else stitching_attempts
+            status = ", converged" if final and stitching_attempts < max_iterations else ""
+            progress_callback(
+                "stitching",
+                done,
+                max_iterations,
+                f"energy {energy:.1f}, {accepted} accepted, "
+                f"{len(current.tiles)} tiles{status}",
+            )
+
         while stitching_attempts < max_iterations:
             rng.shuffle(remaining_layers)
             improved = False
-            current_energy = mosaic_energy(
-                current.tiles,
-                data_costs,
-                self.tile_size,
-                self.orientations,
-                self.smoothness_weight,
-                gap_weight=self.gap_weight,
-            )
+            current_energy = energy_of(current.tiles)
             for incoming in remaining_layers:
                 if stitching_attempts >= max_iterations:
                     break
-                candidate = stitch_mosaic_layers(
-                    current,
-                    incoming,
-                    height,
-                    width,
-                    self.tile_size,
-                    self.orientations,
-                    data_costs,
-                    gap_weight=self.gap_weight,
-                    smoothness_weight=self.smoothness_weight,
-                )
+                candidate = stitch(current, incoming)
                 stitching_attempts += 1
-                candidate_energy = mosaic_energy(
-                    candidate.tiles,
-                    data_costs,
-                    self.tile_size,
-                    self.orientations,
-                    self.smoothness_weight,
-                    gap_weight=self.gap_weight,
-                )
+                candidate_energy = energy_of(candidate.tiles)
                 if candidate_energy < current_energy:
                     current = candidate
                     current_energy = candidate_energy
                     improved = True
+                    accepted += 1
                     if capture_stitching:
                         frame = np.empty_like(image)
                         frame[:] = np.asarray(
@@ -387,8 +480,10 @@ class MosaicCuts:
                             stitching_frames.append(
                                 np.clip(frame, 0, 255).astype(np.uint8)
                             )
+                report(current_energy)
             if not improved:
                 break
+        report(current_energy, final=True)
 
         output = np.empty_like(image)
         output[:] = np.asarray(self.grout_colour, dtype=np.float32)

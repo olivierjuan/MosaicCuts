@@ -22,9 +22,13 @@ def _oriented_region_mean(
     strict_u1: bool = False,
     strict_v0: bool = False,
     strict_v1: bool = False,
-) -> np.ndarray:
+) -> np.ndarray | None:
+    """Mean colour of a rotated box, or None if it misses the image."""
     height, width = image.shape[:2]
-    radius = int(np.ceil(max(abs(u0), abs(u1), abs(v0), abs(v1)))) + 2
+    # Farthest corner of the region: the window must contain it at any angle.
+    radius = int(np.ceil(np.hypot(
+        max(abs(u0), abs(u1)), max(abs(v0), abs(v1))
+    ))) + 1
     y_start = max(0, center_y - radius)
     y_stop = min(height, center_y + radius + 1)
     x_start = max(0, center_x - radius)
@@ -44,7 +48,7 @@ def _oriented_region_mean(
     v_cond &= (v < v1) if strict_v1 else (v <= v1)
     mask = u_cond & v_cond
     if not np.any(mask):
-        return np.zeros(3, dtype=np.float64)
+        return None
     return image[y_start:y_stop, x_start:x_stop][mask].mean(axis=0)
 
 
@@ -83,11 +87,15 @@ def edge_alignment_score(
     for inner, outer, strict in regions:
         inner_mean = _oriented_region_mean(
             image, center_x, center_y, angle, *inner
-        ) / 255.0
+        )
         outer_mean = _oriented_region_mean(
             image, center_x, center_y, angle, *outer, *strict
-        ) / 255.0
-        contrasts.append(float(np.linalg.norm(inner_mean - outer_mean)))
+        )
+        if inner_mean is None or outer_mean is None:
+            continue
+        contrasts.append(
+            float(np.linalg.norm(inner_mean - outer_mean)) / 255.0
+        )
     if not contrasts:
         return 0.0
     contrast = max(contrasts)
@@ -109,115 +117,83 @@ if njit is not None:
         num_labels = labels.shape[0]
         unary = np.empty((height, width, num_labels), dtype=np.float32)
         half = tile_size / 2.0
-        thickness = tile_size / 2.0
+        reach = tile_size / 2.0 + half  # outer side of the B regions
+        # The farthest corner of a B region is at (reach, half). A smaller
+        # window would truncate B by an amount that depends on the angle.
+        radius = int(np.ceil(np.sqrt(reach * reach + half * half))) + 1
+        cosines = np.cos(labels)
+        sines = np.sin(labels)
+        inner_sum = np.empty((4, 3), dtype=np.float64)
+        outer_sum = np.empty((4, 3), dtype=np.float64)
+        inner_count = np.empty(4, dtype=np.int64)
+        outer_count = np.empty(4, dtype=np.int64)
 
         for y in range(height):
+            y0 = max(0, y - radius)
+            y1 = min(height, y + radius + 1)
             for x in range(width):
+                x0 = max(0, x - radius)
+                x1 = min(width, x + radius + 1)
                 for label_index in range(num_labels):
-                    angle = labels[label_index]
-                    cos = np.cos(angle)
-                    sin = np.sin(angle)
-                    maximum_contrast = 0.0
-
-                    u0_values = (0.0, -half, -half, -half)
-                    u1_values = (half, 0.0, half, half)
-                    v0_values = (-half, -half, 0.0, -half)
-                    v1_values = (half, half, half, 0.0)
-                    outer_u0 = (half, -half - thickness, -half, -half)
-                    outer_u1 = (half + thickness, -half, half, half)
-                    outer_v0 = (-half, -half, half, -half - thickness)
-                    outer_v1 = (half, half, half + thickness, -half)
-
-                    for side in range(4):
-                        inner_sum = np.zeros(3, dtype=np.float64)
-                        inner_count = 0
-                        outer_sum = np.zeros(3, dtype=np.float64)
-                        outer_count = 0
-                        radius = int(np.ceil(np.sqrt(2.0) * tile_size / 2.0)) + 2
-                        y0 = max(0, y - radius)
-                        y1 = min(height, y + radius + 1)
-                        x0 = max(0, x - radius)
-                        x1 = min(width, x + radius + 1)
-
-                        for py in range(y0, y1):
-                            dy = py - y
-                            for px in range(x0, x1):
-                                dx = px - x
-                                u = dx * cos + dy * sin
-                                v = dy * cos - dx * sin
-                                if (
-                                    u >= u0_values[side]
-                                    and u <= u1_values[side]
-                                    and v >= v0_values[side]
-                                    and v <= v1_values[side]
-                                ):
-                                    inner_count += 1
-                                    inner_sum[0] += image[py, px, 0]
-                                    inner_sum[1] += image[py, px, 1]
-                                    inner_sum[2] += image[py, px, 2]
-                                outer_valid = False
-                                if side == 0:
-                                    outer_valid = (
-                                        u > outer_u0[0]
-                                        and u <= outer_u1[0]
-                                        and v >= outer_v0[0]
-                                        and v <= outer_v1[0]
-                                    )
-                                elif side == 1:
-                                    outer_valid = (
-                                        u >= outer_u0[1]
-                                        and u < outer_u1[1]
-                                        and v >= outer_v0[1]
-                                        and v <= outer_v1[1]
-                                    )
-                                elif side == 2:
-                                    outer_valid = (
-                                        u >= outer_u0[2]
-                                        and u <= outer_u1[2]
-                                        and v > outer_v0[2]
-                                        and v <= outer_v1[2]
-                                    )
-                                else:
-                                    outer_valid = (
-                                        u >= outer_u0[3]
-                                        and u <= outer_u1[3]
-                                        and v >= outer_v0[3]
-                                        and v < outer_v1[3]
-                                    )
-                                if outer_valid:
-                                    outer_count += 1
-                                    outer_sum[0] += image[py, px, 0]
-                                    outer_sum[1] += image[py, px, 1]
-                                    outer_sum[2] += image[py, px, 2]
-
-                        if inner_count > 0 and outer_count > 0:
-                            contrast = 0.0
-                            for channel in range(3):
-                                difference = (
-                                    inner_sum[channel] / inner_count
-                                    - outer_sum[channel] / outer_count
-                                ) / 255.0
-                                contrast += difference * difference
-                            contrast = np.sqrt(contrast)
-                            if contrast > maximum_contrast:
-                                maximum_contrast = contrast
-
+                    cos = cosines[label_index]
+                    sin = sines[label_index]
+                    inner_sum[:] = 0.0
+                    outer_sum[:] = 0.0
+                    inner_count[:] = 0
+                    outer_count[:] = 0
                     gradient_sum = 0.0
                     gradient_count = 0
-                    radius = int(np.ceil(np.sqrt(2.0) * tile_size / 2.0)) + 1
-                    y0 = max(0, y - radius)
-                    y1 = min(height, y + radius + 1)
-                    x0 = max(0, x - radius)
-                    x1 = min(width, x + radius + 1)
+
                     for py in range(y0, y1):
                         dy = py - y
                         for px in range(x0, x1):
                             dx = px - x
                             u = dx * cos + dy * sin
                             v = dy * cos - dx * sin
-                            if abs(u) <= half and abs(v) <= half:
+                            in_u = abs(u) <= half
+                            in_v = abs(v) <= half
+                            if in_u and in_v:
                                 gradient_sum += gradient[py, px]
                                 gradient_count += 1
+                                # Half tiles R_i (sides +u, -u, +v, -v).
+                                for side in range(4):
+                                    if (
+                                        (side == 0 and u >= 0.0)
+                                        or (side == 1 and u <= 0.0)
+                                        or (side == 2 and v >= 0.0)
+                                        or (side == 3 and v <= 0.0)
+                                    ):
+                                        inner_count[side] += 1
+                                        for channel in range(3):
+                                            inner_sum[side, channel] += (
+                                                image[py, px, channel]
+                                            )
+                                continue
+                            # Bands B_i, adjacent to R_i outside the tile.
+                            if in_v and abs(u) <= reach:
+                                side = 0 if u > 0.0 else 1
+                            elif in_u and abs(v) <= reach:
+                                side = 2 if v > 0.0 else 3
+                            else:
+                                continue
+                            outer_count[side] += 1
+                            for channel in range(3):
+                                outer_sum[side, channel] += image[py, px, channel]
+
+                    maximum_contrast = 0.0
+                    for side in range(4):
+                        if inner_count[side] == 0 or outer_count[side] == 0:
+                            continue
+                        contrast = 0.0
+                        for channel in range(3):
+                            difference = (
+                                inner_sum[side, channel] / inner_count[side]
+                                - outer_sum[side, channel] / outer_count[side]
+                            ) / 255.0
+                            contrast += difference * difference
+                        maximum_contrast = max(
+                            maximum_contrast, np.sqrt(contrast)
+                        )
 
                     unary[y, x, label_index] = np.float32(
                         alignment_weight
@@ -431,12 +407,12 @@ def build_orientation_field(
     orientations: int = 32,
     alignment_weight: float = -50.0,
     avoidance_weight: float = 20.0,
-    smoothness_weight: float = 20.0,
+    smoothness_weight: float = 1.0,
     iterations: int = 5,
     callback=None,
     capture_callback=None,
     data_costs: np.ndarray | None = None,
-    orientation_neighborhood: Literal["paper", "ring"] = "ring",
+    orientation_neighborhood: Literal["paper", "ring", "grid"] = "ring",
 ) -> np.ndarray:
     """Compute the optimal orientation field phi* using alpha-expansion (§6.1).
 
@@ -445,6 +421,14 @@ def build_orientation_field(
       along directions within [tSize, sqrt(2)*tSize] with pairwise costs scaled
       by n_paper / n_ring to preserve total smoothness weight per pixel.
       "paper" uses the dense Euclidean disk neighborhood dist <= sqrt(2)*tSize (§5.2).
+      "grid" uses the 4-connected grid of the authors' original C++ code, with
+      pairwise costs scaled by sum(|dx|) over the paper offsets, so that a
+      slowly varying field pays about the same total. 10 to 20 times faster.
+    - smoothness_weight: ws. The paper uses 20 but does not give its intensity
+      range. With intensities in [0, 1], ws = 20 makes the smoothing dominate
+      and the field collapses to a single label; with [0, 255] (ws = 20/255
+      here) neighbouring tiles are nearly independent. ws = 1 was chosen by
+      measurement between the two (see REVIEWS.md, T11).
     """
     height, width = image.shape[:2]
     labels = np.linspace(0.0, np.pi / 2.0, orientations, endpoint=False)
@@ -485,6 +469,19 @@ def build_orientation_field(
             height,
             width,
             tile_size,
+        )
+    elif orientation_neighborhood == "grid":
+        scale = sum(
+            abs(dx) for _, dx in get_orientation_paper_offsets(tile_size)
+        )
+        pairwise = build_pairwise_costs(
+            orientations,
+            smoothness_weight * scale,
+        )
+        neighbor_array = _build_neighbor_pairs_from_offsets(
+            height,
+            width,
+            [(0, 1), (1, 0)],
         )
     else:
         pairwise = build_pairwise_costs(

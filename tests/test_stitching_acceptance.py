@@ -73,6 +73,7 @@ def test_max_iterations_counts_stitchings_not_passes(monkeypatch):
         orientations=16,
         seed=1,
         max_iterations=2,
+        variant="2010",
     )
     engine._pack(image, field)
 
@@ -137,6 +138,7 @@ def test_stitch_loop_accepts_only_strictly_lower_energy(monkeypatch):
         orientations=16,
         seed=1,
         max_iterations=3,
+        variant="2010",
     )
     _, tiles = engine._pack(image, field)
 

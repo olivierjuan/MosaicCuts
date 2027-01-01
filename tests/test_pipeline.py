@@ -295,3 +295,25 @@ def test_pipeline_respects_max_layers(monkeypatch):
 
     assert len(captured_layers) == 1
     assert len(captured_layers[0]) == 3
+
+
+def test_pack_reports_layer_and_stitching_progress():
+    image = np.zeros((32, 32, 3), dtype=np.float32)
+    image[:, 16:] = 255.0
+    engine = MosaicCuts(tile_size=6, orientations=8, seed=3, max_iterations=7)
+    field = np.zeros((32, 32), dtype=np.int64)
+    events: list[tuple[str, int, int, str]] = []
+    engine._pack(
+        image,
+        field,
+        progress_callback=lambda *event: events.append(event),
+    )
+
+    layers = [event for event in events if event[0] == "layers"]
+    stitching = [event for event in events if event[0] == "stitching"]
+    assert layers and layers[-1][1] == layers[-1][2] == 32 * 32
+    assert stitching and all(event[2] == 7 for event in stitching)
+    assert stitching[-1][1] == 7
+    assert [event[1] for event in stitching] == sorted(
+        event[1] for event in stitching
+    )
